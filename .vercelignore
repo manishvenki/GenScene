@@ -1,0 +1,22 @@
+node_modules
+backend
+ai-service
+storage
+models
+samples
+scripts
+docs
+.git
+.github
+.env
+.env.*
+Exported Sample Video.mp4
+*.mp4
+*.mov
+*.wav
+*.mp3
+*.log
+docker-compose.yml
+render.yaml
+run.bat
+run.ps1
