@@ -4,6 +4,7 @@ import { Upload, FileSpreadsheet, FileText, Sparkles, Database } from "lucide-re
 import { apiFetch } from "../lib/api";
 import { formatBytes } from "../lib/utils";
 import { AlertBox, Button, Card, PageHeader } from "../components/ui";
+import { useErrorModal } from "../context/ErrorContext";
 
 interface SourceDoc {
   _id: string;
@@ -27,6 +28,7 @@ interface ExtractedDoc {
 
 export const DocumentToVideoPage: React.FC = () => {
   const navigate = useNavigate();
+  const { showError } = useErrorModal();
   const [docs, setDocs] = useState<SourceDoc[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [extracted, setExtracted] = useState<ExtractedDoc | null>(null);
@@ -67,7 +69,8 @@ export const DocumentToVideoPage: React.FC = () => {
         if (!title) setTitle(first.extracted?.title || first.document.originalName);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload failed");
+      setError("");
+      showError(err, { context: "document upload" });
     } finally {
       setUploading(false);
     }
@@ -150,7 +153,8 @@ export const DocumentToVideoPage: React.FC = () => {
       });
       navigate(`/editor?projectId=${project._id}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Generation failed");
+      setError("");
+      showError(err, { context: "storyboard generation", onRetry: handleGenerate });
     } finally {
       setGenerating(false);
     }

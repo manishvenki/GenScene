@@ -7,7 +7,7 @@ import { Scene } from "../models/Scene";
 import { Storyboard } from "../models/Storyboard";
 import { VideoScript } from "../models/VideoScript";
 import { WebsiteScan } from "../models/WebsiteScan";
-import { aiService } from "../services/aiServiceClient";
+import { aiService, AiServiceHttpError } from "../services/aiServiceClient";
 
 const router = Router();
 
@@ -132,10 +132,45 @@ Produce exactly ${data.sceneCount} scenes, starting with a "cover" scene and end
     const systemInstruction =
       "You are GenScene's senior video scriptwriter and storyboard architect. Output strictly valid JSON matching the requested schema. Zero markdown fences, zero invented facts.";
 
-    const aiRes =
-      data.provider === "groq"
-        ? await aiService.generateGroq({ prompt, systemInstruction, expectJson: true, maxTokens: 4096 })
-        : await aiService.generateGemini({ prompt, systemInstruction, expectJson: true, maxTokens: 8192 });
+    let aiRes;
+    try {
+      aiRes =
+        data.provider === "groq"
+          ? await aiService.generateGroq({ prompt, systemInstruction, expectJson: true, maxTokens: 4096 })
+          : await aiService.generateGemini({ prompt, systemInstruction, expectJson: true, maxTokens: 8192 });
+    } catch (primaryErr) {
+      // If Gemini is temporarily overloaded (503/429/502/504), gracefully try real Groq AI provider if configured.
+      const status = primaryErr instanceof AiServiceHttpError ? primaryErr.statusCode : 500;
+      const isTransient =
+        status === 503 ||
+        status === 429 ||
+        status === 502 ||
+        status === 504 ||
+        /503|UNAVAILABLE|high demand|overloaded|timeout|abort/i.test(
+          primaryErr instanceof Error ? primaryErr.message : ""
+        );
+      if (data.provider === "gemini" && isTransient) {
+        try {
+          console.warn("[Generate] Gemini temporarily unavailable, falling back to configured Groq provider...");
+          aiRes = await aiService.generateGroq({
+            prompt: prompt.slice(0, 14000),
+            systemInstruction,
+            expectJson: true,
+            maxTokens: 4096,
+          });
+        } catch {
+          project.status = "Failed";
+          project.lastError = primaryErr instanceof Error ? primaryErr.message : "AI providers temporarily unavailable.";
+          await project.save();
+          throw primaryErr;
+        }
+      } else {
+        project.status = "Failed";
+        project.lastError = primaryErr instanceof Error ? primaryErr.message : "AI generation failed.";
+        await project.save();
+        throw primaryErr;
+      }
+    }
 
     const payload = (aiRes.json || {}) as Record<string, unknown>;
     const rawScenes = Array.isArray(payload.scenes) ? (payload.scenes as Array<Record<string, unknown>>) : [];
@@ -215,7 +250,7 @@ Produce exactly ${data.sceneCount} scenes, starting with a "cover" scene and end
 
     project.status = "Script Ready";
     project.lastError = "";
-    if (data.provider === "groq") {
+    if (aiRes.provider === "groq") {
       project.aiUsage.groqCalls = (project.aiUsage.groqCalls || 0) + 1;
     } else {
       project.aiUsage.geminiCalls = (project.aiUsage.geminiCalls || 0) + 1;

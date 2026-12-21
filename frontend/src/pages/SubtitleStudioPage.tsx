@@ -3,8 +3,10 @@ import { Subtitles, Upload, Download, Save } from "lucide-react";
 import { apiFetch, withAuthToken } from "../lib/api";
 import { Project, SubtitleCue, SubtitleRecord } from "../types";
 import { AlertBox, Button, Card, PageHeader } from "../components/ui";
+import { useErrorModal } from "../context/ErrorContext";
 
 export const SubtitleStudioPage: React.FC = () => {
+  const { showError } = useErrorModal();
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState("");
   const [sub, setSub] = useState<SubtitleRecord | null>(null);
@@ -51,7 +53,8 @@ export const SubtitleStudioPage: React.FC = () => {
       if (res.subtitle) setSub(res.subtitle);
       setMessage(`Transcribed ${res.cues.length} synchronized subtitle cues via ${engine}.`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Transcription failed");
+      setError("");
+      showError(err, { context: "audio transcription" });
     } finally {
       setLoading(false);
     }

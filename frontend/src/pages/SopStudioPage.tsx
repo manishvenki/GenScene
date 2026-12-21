@@ -3,9 +3,11 @@ import { useNavigate } from "react-router-dom";
 import { ClipboardCheck, Sparkles, FileText } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { AlertBox, Button, Card, PageHeader } from "../components/ui";
+import { useErrorModal } from "../context/ErrorContext";
 
 export const SopStudioPage: React.FC = () => {
   const navigate = useNavigate();
+  const { showError } = useErrorModal();
   const [title, setTitle] = useState("");
   const [procedureText, setProcedureText] = useState("");
   const [sourceDocId, setSourceDocId] = useState<string | null>(null);
@@ -64,7 +66,8 @@ export const SopStudioPage: React.FC = () => {
       });
       navigate(`/editor?projectId=${project._id}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "SOP video generation failed");
+      setError("");
+      showError(err, { context: "SOP video generation" });
     } finally {
       setLoading(false);
     }

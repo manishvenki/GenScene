@@ -4,9 +4,11 @@ import { Sparkles } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { SLIDE_THEMES, VIDEO_CATEGORIES } from "../lib/utils";
 import { AlertBox, Button, Card, PageHeader } from "../components/ui";
+import { useErrorModal } from "../context/ErrorContext";
 
 export const AiVideoGeneratorPage: React.FC = () => {
   const navigate = useNavigate();
+  const { showError } = useErrorModal();
   const [topic, setTopic] = useState("");
   const [purpose, setPurpose] = useState("");
   const [category, setCategory] = useState(VIDEO_CATEGORIES[0]);
@@ -64,7 +66,8 @@ export const AiVideoGeneratorPage: React.FC = () => {
       });
       navigate(`/editor?projectId=${project._id}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to generate video storyboard");
+      setError("");
+      showError(err, { context: "AI video generation" });
     } finally {
       setLoading(false);
     }

@@ -4,6 +4,7 @@ import { Presentation, Sparkles } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { SLIDE_THEMES } from "../lib/utils";
 import { AlertBox, Button, Card, PageHeader } from "../components/ui";
+import { useErrorModal } from "../context/ErrorContext";
 
 const DECK_TYPES = [
   "Corporate presentation",
@@ -17,6 +18,7 @@ const DECK_TYPES = [
 
 export const PresentationStudioPage: React.FC = () => {
   const navigate = useNavigate();
+  const { showError } = useErrorModal();
   const [title, setTitle] = useState("");
   const [deckType, setDeckType] = useState(DECK_TYPES[0]);
   const [outline, setOutline] = useState("");
@@ -57,7 +59,8 @@ export const PresentationStudioPage: React.FC = () => {
       });
       navigate(`/editor?projectId=${project._id}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create presentation");
+      setError("");
+      showError(err, { context: "presentation creation" });
     } finally {
       setLoading(false);
     }

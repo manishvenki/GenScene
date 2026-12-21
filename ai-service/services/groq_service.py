@@ -48,11 +48,26 @@ async def generate_with_groq(
                         "User-Agent": "GenScene/1.0",
                     },
                 )
-            if resp.status_code == 429 and attempt < 2:
-                await asyncio.sleep(2 ** attempt)
-                continue
+            if resp.status_code in (429, 500, 502, 503, 504):
+                try:
+                    err_json = resp.json()
+                    err_msg = str(err_json.get("error", {}).get("message", "")).strip()
+                except Exception:
+                    err_msg = ""
+                if attempt < 2:
+                    await asyncio.sleep(1.5 * (2 ** attempt))
+                    continue
+                raise AIProviderError(
+                    err_msg or "Groq AI is temporarily busy. Please try again in a moment.",
+                    status_code=resp.status_code,
+                )
             if resp.status_code >= 400:
-                raise AIProviderError(f"Groq API error ({resp.status_code}): {resp.text[:400]}", status_code=resp.status_code)
+                try:
+                    err_json = resp.json()
+                    detail = str(err_json.get("error", {}).get("message", "")) or resp.text[:300]
+                except Exception:
+                    detail = resp.text[:300]
+                raise AIProviderError(f"Groq API error ({resp.status_code}): {detail}", status_code=resp.status_code)
 
             data = resp.json()
             choice = (data.get("choices") or [{}])[0]

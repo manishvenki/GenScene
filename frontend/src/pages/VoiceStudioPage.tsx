@@ -3,8 +3,10 @@ import { Mic, Play, CheckCircle2, XCircle } from "lucide-react";
 import { apiFetch, withAuthToken } from "../lib/api";
 import { VoiceItem, VoiceProviderInfo } from "../types";
 import { AlertBox, Button, Card, PageHeader } from "../components/ui";
+import { useErrorModal } from "../context/ErrorContext";
 
 export const VoiceStudioPage: React.FC = () => {
+  const { showError } = useErrorModal();
   const [providers, setProviders] = useState<VoiceProviderInfo[]>([]);
   const [voices, setVoices] = useState<VoiceItem[]>([]);
   const [selected, setSelected] = useState<VoiceItem | null>(null);
@@ -44,7 +46,8 @@ export const VoiceStudioPage: React.FC = () => {
       });
       setAudioUrl(withAuthToken(res.audioUrl));
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Voice preview failed");
+      setError("");
+      showError(e, { context: "voice preview", onRetry: handlePreview });
     } finally {
       setLoading(false);
     }

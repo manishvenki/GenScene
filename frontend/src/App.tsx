@@ -2,6 +2,7 @@ import React from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { Loader2 } from "lucide-react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
+import { ErrorModalProvider } from "./context/ErrorContext";
 import { AppShell } from "./components/layout/AppShell";
 import { AuthPage } from "./pages/AuthPage";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -34,30 +35,32 @@ const ProtectedRoutes: React.FC = () => {
 
 export const App: React.FC = () => {
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <Routes>
-          <Route path="/auth" element={<AuthPage />} />
-          <Route element={<ProtectedRoutes />}>
-            <Route path="/" element={<DashboardPage />} />
-            <Route path="/create" element={<CreateVideoPage />} />
-            <Route path="/website-to-video" element={<WebsiteToVideoPage />} />
-            <Route path="/document-to-video" element={<DocumentToVideoPage />} />
-            <Route path="/ai-generator" element={<AiVideoGeneratorPage />} />
-            <Route path="/presentation-studio" element={<PresentationStudioPage />} />
-            <Route path="/sop-studio" element={<SopStudioPage />} />
-            <Route path="/editor" element={<VideoEditorPage />} />
-            <Route path="/voice-studio" element={<VoiceStudioPage />} />
-            <Route path="/subtitle-studio" element={<SubtitleStudioPage />} />
-            <Route path="/media-library" element={<MediaLibraryPage />} />
-            <Route path="/projects" element={<ProjectsPage />} />
-            <Route path="/exports" element={<ExportCenterPage />} />
-            <Route path="/settings" element={<SettingsPage />} />
-          </Route>
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </BrowserRouter>
-    </AuthProvider>
+    <ErrorModalProvider>
+      <AuthProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/auth" element={<AuthPage />} />
+            <Route element={<ProtectedRoutes />}>
+              <Route path="/" element={<DashboardPage />} />
+              <Route path="/create" element={<CreateVideoPage />} />
+              <Route path="/website-to-video" element={<WebsiteToVideoPage />} />
+              <Route path="/document-to-video" element={<DocumentToVideoPage />} />
+              <Route path="/ai-generator" element={<AiVideoGeneratorPage />} />
+              <Route path="/presentation-studio" element={<PresentationStudioPage />} />
+              <Route path="/sop-studio" element={<SopStudioPage />} />
+              <Route path="/editor" element={<VideoEditorPage />} />
+              <Route path="/voice-studio" element={<VoiceStudioPage />} />
+              <Route path="/subtitle-studio" element={<SubtitleStudioPage />} />
+              <Route path="/media-library" element={<MediaLibraryPage />} />
+              <Route path="/projects" element={<ProjectsPage />} />
+              <Route path="/exports" element={<ExportCenterPage />} />
+              <Route path="/settings" element={<SettingsPage />} />
+            </Route>
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </BrowserRouter>
+      </AuthProvider>
+    </ErrorModalProvider>
   );
 };
 

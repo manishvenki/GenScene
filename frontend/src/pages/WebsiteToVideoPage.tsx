@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Globe, ShieldCheck, AlertTriangle, Sparkles } from "lucide-react";
 import { apiFetch } from "../lib/api";
 import { AlertBox, Button, Card, PageHeader } from "../components/ui";
+import { useErrorModal } from "../context/ErrorContext";
 
 interface ScanResult {
   _id: string;
@@ -22,6 +23,7 @@ interface ScanResult {
 
 export const WebsiteToVideoPage: React.FC = () => {
   const navigate = useNavigate();
+  const { showError } = useErrorModal();
   const [url, setUrl] = useState("");
   const [maxPages, setMaxPages] = useState(5);
   const [maxDepth, setMaxDepth] = useState(1);
@@ -90,7 +92,8 @@ export const WebsiteToVideoPage: React.FC = () => {
       });
       navigate(`/editor?projectId=${project._id}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Video generation failed");
+      setError("");
+      showError(err, { context: "website video generation", onRetry: handleCreateVideo });
     } finally {
       setGenerating(false);
     }

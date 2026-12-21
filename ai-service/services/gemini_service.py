@@ -57,26 +57,40 @@ async def generate_with_gemini(
         body["systemInstruction"] = {"parts": [{"text": system_instruction}]}
 
     last_err: Exception | None = None
-    for attempt in range(3):
+    last_status = 502
+    for attempt in range(4):
         try:
-            async with httpx.AsyncClient(timeout=60.0) as client:
+            async with httpx.AsyncClient(timeout=75.0) as client:
                 resp = await client.post(
                     url,
                     params={"key": key},
                     json=body,
                     headers={"Content-Type": "application/json"},
                 )
-            if resp.status_code == 429 and attempt < 2:
-                await asyncio.sleep(2 ** attempt)
-                continue
+            if resp.status_code in (429, 500, 502, 503, 504):
+                last_status = resp.status_code
+                try:
+                    err_json = resp.json()
+                    err_msg = str(err_json.get("error", {}).get("message", "")).strip()
+                except Exception:
+                    err_msg = ""
+                if attempt < 3:
+                    await asyncio.sleep(min(1.5 * (2 ** attempt), 6.0))
+                    continue
+                polite = err_msg or "The Gemini AI service is temporarily experiencing high demand. Please try again in a moment."
+                raise AIProviderError(polite, status_code=resp.status_code)
             if resp.status_code >= 400:
-                detail = resp.text[:400]
+                try:
+                    err_json = resp.json()
+                    detail = str(err_json.get("error", {}).get("message", "")) or resp.text[:300]
+                except Exception:
+                    detail = resp.text[:300]
                 raise AIProviderError(f"Gemini API error ({resp.status_code}): {detail}", status_code=resp.status_code)
 
             data = resp.json()
             candidates = data.get("candidates") or []
             if not candidates:
-                raise AIProviderError("Gemini returned no candidates.")
+                raise AIProviderError("Gemini returned no content. Please try again.", status_code=502)
             text = "".join(p.get("text", "") for p in candidates[0].get("content", {}).get("parts", []))
             usage = data.get("usageMetadata", {})
             parsed = _extract_json_block(text) if expect_json else None
@@ -95,9 +109,12 @@ async def generate_with_gemini(
             raise
         except Exception as e:
             last_err = e
-            if attempt < 2:
+            if attempt < 3:
                 await asyncio.sleep(1.5 * (attempt + 1))
                 continue
-            raise AIProviderError(f"Gemini request failed: {e}") from e
+            raise AIProviderError(f"Gemini request failed: {e}", status_code=503) from e
 
-    raise AIProviderError(f"Gemini request failed: {last_err}")
+    raise AIProviderError(
+        "The Gemini AI service is temporarily unavailable. Please try again shortly.",
+        status_code=last_status,
+    )

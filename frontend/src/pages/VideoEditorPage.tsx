@@ -8,10 +8,12 @@ import { apiFetch, withAuthToken } from "../lib/api";
 import { formatDuration, SLIDE_THEMES } from "../lib/utils";
 import { Project, RenderJob, Scene } from "../types";
 import { AlertBox, Button, StatusBadge } from "../components/ui";
+import { useErrorModal } from "../context/ErrorContext";
 import { SlidePreview } from "../components/video/SlidePreview";
 
 export const VideoEditorPage: React.FC = () => {
   const [params, setParams] = useSearchParams();
+  const { showError } = useErrorModal();
   const projectId = params.get("projectId") || "";
 
   const [projects, setProjects] = useState<Project[]>([]);
@@ -210,7 +212,8 @@ export const VideoEditorPage: React.FC = () => {
       setMessage("Scene regenerated with Gemini AI.");
       setRegenInstruction("");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Regenerate failed");
+      setError("");
+      showError(e, { context: "scene regeneration", onRetry: handleRegenerateScene });
     } finally {
       setSaving(false);
     }
@@ -230,7 +233,8 @@ export const VideoEditorPage: React.FC = () => {
       setAudioPreviewUrl(withAuthToken(`/api/voices/stream?file=${encodeURIComponent(filePart)}`));
       setMessage(`Voice generated (${res.scene.audioDurationSec?.toFixed(1)}s).`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "TTS failed");
+      setError("");
+      showError(e, { context: "voice synthesis", onRetry: handleSynthesizeScene });
     } finally {
       setSaving(false);
     }
@@ -255,7 +259,8 @@ export const VideoEditorPage: React.FC = () => {
       setActiveJob(job);
       setMessage("Rendering started with Remotion + FFmpeg!");
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to start render");
+      setError("");
+      showError(e, { context: "video rendering", onRetry: handleRender });
     } finally {
       setRendering(false);
     }
@@ -336,7 +341,18 @@ export const VideoEditorPage: React.FC = () => {
               style={{ width: `${activeJob.progress}%` }}
             />
           </div>
-          {activeJob.errorMessage && <div className="text-xs text-red-300">{activeJob.errorMessage}</div>}
+          {activeJob.errorMessage && (
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <span className="text-xs text-red-300 truncate">{activeJob.errorMessage}</span>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => showError(activeJob.errorMessage, { context: "video rendering", onRetry: handleRender })}
+              >
+                Details & Retry
+              </Button>
+            </div>
+          )}
         </div>
       )}
 

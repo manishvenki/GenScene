@@ -4,6 +4,14 @@ interface RequestOptions {
   timeoutMs?: number;
 }
 
+export class AiServiceHttpError extends Error {
+  statusCode: number;
+  constructor(message: string, statusCode = 502) {
+    super(message);
+    this.statusCode = statusCode;
+  }
+}
+
 async function callAiService<T>(
   endpoint: string,
   method: "GET" | "POST" = "POST",
@@ -27,7 +35,8 @@ async function callAiService<T>(
       json = { detail: text };
     }
     if (!res.ok) {
-      throw new Error(String(json.detail || json.error || `AI service error (${res.status})`));
+      const msg = String(json.detail || json.error || `AI service error (${res.status})`);
+      throw new AiServiceHttpError(msg, res.status >= 400 && res.status < 600 ? res.status : 502);
     }
     return json as T;
   } finally {
