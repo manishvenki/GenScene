@@ -13,7 +13,7 @@ import {
   StopCircle,
   XCircle,
 } from "lucide-react";
-import { apiFetch } from "../lib/api";
+import { apiFetch, apiUrl } from "../lib/api";
 import { SLIDE_THEMES } from "../lib/utils";
 import { RenderJob } from "../types";
 import { AlertBox, Button, Card, StatusBadge } from "../components/ui";
@@ -32,12 +32,44 @@ interface WebsiteOverview {
   summary?: string;
 }
 
+interface ProductItem {
+  id: string;
+  name: string;
+  description?: string;
+  brand?: string;
+  sku?: string;
+  category?: string;
+  currentPrice?: number | null;
+  originalPrice?: number | null;
+  currency?: string;
+  discountText?: string;
+  availability?: string;
+  imageUrl?: string;
+  localImageUrl?: string;
+  productUrl?: string;
+  sourceUrl?: string;
+  extractionSource?: string;
+  selected?: boolean;
+}
+
 interface WebsiteScanRecord {
   _id: string;
   url: string;
   domain: string;
   projectId?: string;
   renderJobId?: string;
+  websiteType?: string;
+  extractionMethodsUsed?: string[];
+  extractionConfidence?: string;
+  totalItemsReported?: number | null;
+  totalItemsReportedText?: string;
+  breadcrumbs?: string[];
+  promotionalBanners?: string[];
+  productsCatalogue?: ProductItem[];
+  visualAssets?: Array<{ url: string; localUrl?: string; alt?: string; kind?: string; status: string }>;
+  screenshotFilename?: string;
+  factVsInference?: { extractedFacts: string[]; aiInterpretations: string[] };
+  stageTimings?: Record<string, number>;
   robotsAllowed: boolean;
   robotsNote: string;
   crawlDelayMs?: number;
@@ -123,6 +155,8 @@ export const WebsiteToVideoPage: React.FC = () => {
   const [aspectRatio, setAspectRatio] = useState<"16:9" | "9:16" | "1:1">("16:9");
   const [theme, setTheme] = useState("midnight-purple");
   const [voiceId, setVoiceId] = useState("en-IN-PrabhatNeural");
+  const [videoObjective, setVideoObjective] = useState("auto");
+  const [selectedProductIds, setSelectedProductIds] = useState<string[]>([]);
   const [autoRender, setAutoRender] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
@@ -167,6 +201,9 @@ export const WebsiteToVideoPage: React.FC = () => {
           setEditedOverview((prev) =>
             Object.keys(prev).length ? prev : res.scan.overview || { summary: res.scan.companySummary || "" }
           );
+          setSelectedProductIds((prev) =>
+            prev.length ? prev : (res.scan.productsCatalogue || []).slice(0, 6).map((p) => p.id)
+          );
           loadHistory();
         }
         if (res.scan.status === "failed" && res.scan.errorMessage) {
@@ -198,6 +235,7 @@ export const WebsiteToVideoPage: React.FC = () => {
           maxDepth,
           autoCreateVideo: true,
           autoRender,
+          videoObjective,
           targetDurationSec,
           voiceProvider: "edge",
           voiceId,
@@ -285,6 +323,8 @@ export const WebsiteToVideoPage: React.FC = () => {
             voiceId,
             theme,
             aspectRatio,
+            videoObjective,
+            selectedProductIds: selectedProductIds.length ? selectedProductIds : undefined,
             autoRender: renderNow,
           }),
         }
@@ -379,18 +419,33 @@ export const WebsiteToVideoPage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <label className="inline-flex items-center gap-2 text-xs text-[#969CB3] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={autoRender}
-                onChange={(e) => setAutoRender(e.target.checked)}
-                className="accent-[#8057F5]"
-              />
-              Automatically start full MP4 rendering after storyboard generation
-            </label>
+            <div className="flex flex-wrap items-center gap-4">
+              <div className="flex items-center gap-2">
+                <label className="text-[11px] text-[#969CB3]">Video Type:</label>
+                <select value={videoObjective} onChange={(e) => setVideoObjective(e.target.value)} className="gs-input text-xs py-1 px-2">
+                  <option value="auto">Auto-detect from site</option>
+                  <option value="product-showcase">Product Showcase</option>
+                  <option value="catalogue-highlights">Catalogue Highlights</option>
+                  <option value="company-overview">Company Overview</option>
+                  <option value="brand-introduction">Brand Introduction</option>
+                  <option value="service-introduction">Service Introduction</option>
+                  <option value="promotional-overview">Promotional Overview</option>
+                  <option value="executive-presentation">Executive Presentation</option>
+                </select>
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs text-[#969CB3] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoRender}
+                  onChange={(e) => setAutoRender(e.target.checked)}
+                  className="accent-[#8057F5]"
+                />
+                Auto-render MP4 immediately
+              </label>
+            </div>
             <span className="inline-flex items-center gap-1.5 text-[11px] text-[#969CB3]">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-              SSRF-protected · robots.txt &amp; redirect validated · HTTP/HTTPS only
+              Playwright Chromium + JSON-LD + SSRF-protected · robots.txt compliant
             </span>
           </div>
         </form>
@@ -484,11 +539,118 @@ export const WebsiteToVideoPage: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs pt-1">
-            <div className="p-2.5 rounded-xl bg-white/5"><span className="text-[#969CB3] block">Pages Scanned</span><strong className="text-base">{scan.pagesScanned}</strong></div>
-            <div className="p-2.5 rounded-xl bg-white/5"><span className="text-[#969CB3] block">Extracted</span><strong className="text-base text-emerald-400">{scan.pagesExtracted}</strong></div>
-            <div className="p-2.5 rounded-xl bg-white/5"><span className="text-[#969CB3] block">Duplicates Removed</span><strong className="text-base">{scan.duplicateBlocksRemoved ?? 0}</strong></div>
-            <div className="p-2.5 rounded-xl bg-white/5"><span className="text-[#969CB3] block">Tables Found</span><strong className="text-base">{scan.tablesExtracted ?? 0}</strong></div>
-            <div className="p-2.5 rounded-xl bg-white/5"><span className="text-[#969CB3] block">robots.txt</span><strong className="text-xs mt-1 block">{scan.robotsAllowed ? "Allowed" : "Restricted"}</strong></div>
+            <div className="p-2.5 rounded-xl bg-white/5"><span className="text-[#969CB3] block">Site Type</span><strong className="text-sm capitalize text-[#C56AFF]">{scan.websiteType || "analyzing"}</strong></div>
+            <div className="p-2.5 rounded-xl bg-white/5"><span className="text-[#969CB3] block">Pages Extracted</span><strong className="text-base text-emerald-400">{scan.pagesExtracted}/{scan.pagesScanned}</strong></div>
+            <div className="p-2.5 rounded-xl bg-white/5"><span className="text-[#969CB3] block">Products Found</span><strong className="text-base">{scan.productsCatalogue?.length ?? 0}</strong></div>
+            <div className="p-2.5 rounded-xl bg-white/5"><span className="text-[#969CB3] block">Assets Cached</span><strong className="text-base">{scan.visualAssets?.filter((a) => a.status === "cached").length ?? 0}</strong></div>
+            <div className="p-2.5 rounded-xl bg-white/5"><span className="text-[#969CB3] block">Confidence</span><strong className="text-sm capitalize">{scan.extractionConfidence || "—"}</strong></div>
+          </div>
+          {(scan.extractionMethodsUsed?.length || 0) > 0 && (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {scan.extractionMethodsUsed!.map((m) => (
+                <span key={m} className="text-[10px] px-2 py-0.5 rounded-full bg-white/5 border border-white/10 text-[#969CB3]">{m}</span>
+              ))}
+              {scan.totalItemsReportedText && (
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
+                  {scan.totalItemsReportedText}
+                </span>
+              )}
+            </div>
+          )}
+        </Card>
+      )}
+
+      {/* Product Catalogue Human Review Grid (for e-commerce & catalogue sites!) */}
+      {scan && scan.status === "completed" && (scan.productsCatalogue?.length || 0) > 0 && (
+        <Card className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold">
+                Extracted Product Catalogue ({selectedProductIds.length} selected of {scan.productsCatalogue!.length})
+              </h2>
+              <p className="text-xs text-[#969CB3]">
+                Real product names, images, verified prices, discounts &amp; availability extracted directly from {scan.domain}.
+                {scan.totalItemsReportedText ? ` Page reports: ${scan.totalItemsReportedText}.` : ""}
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <Button variant="secondary" size="sm" onClick={() => setSelectedProductIds(scan.productsCatalogue!.slice(0, 8).map((p) => p.id))}>
+                Select Top 8
+              </Button>
+              <Button size="sm" onClick={() => handleGenerateFromOverview(false)} loading={generatingVideo}>
+                <Sparkles className="w-3.5 h-3.5" /> Create Product Showcase
+              </Button>
+            </div>
+          </div>
+
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3.5 max-h-[520px] overflow-y-auto pr-1">
+            {scan.productsCatalogue!.map((prod) => {
+              const checked = selectedProductIds.includes(prod.id);
+              const sym = prod.currency === "INR" ? "₹" : prod.currency === "USD" ? "$" : prod.currency === "EUR" ? "€" : "";
+              const imgSrc = prod.localImageUrl ? apiUrl(prod.localImageUrl) : prod.imageUrl || "";
+              return (
+                <div
+                  key={prod.id}
+                  onClick={() =>
+                    setSelectedProductIds((prev) =>
+                      prev.includes(prod.id) ? prev.filter((x) => x !== prod.id) : [...prev, prod.id]
+                    )
+                  }
+                  className={`cursor-pointer rounded-xl border p-3 transition-all flex flex-col gap-2 ${
+                    checked ? "bg-[#8057F5]/15 border-[#8057F5]/60" : "bg-white/5 border-white/10 hover:border-white/25"
+                  }`}
+                >
+                  <div className="h-32 rounded-lg bg-white flex items-center justify-center p-2 relative overflow-hidden">
+                    {imgSrc ? (
+                      <img src={imgSrc} alt={prod.name} className="max-h-full max-w-full object-contain" />
+                    ) : (
+                      <span className="text-[11px] text-slate-400">No image</span>
+                    )}
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => {}}
+                      className="absolute top-2 left-2 accent-[#8057F5]"
+                    />
+                    {prod.discountText && (
+                      <span className="absolute top-2 right-2 text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-600 text-white">
+                        {prod.discountText}
+                      </span>
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-semibold line-clamp-2">{prod.name}</div>
+                    {prod.brand && <div className="text-[10px] text-[#969CB3] mt-0.5">{prod.brand}{prod.sku ? ` · ${prod.sku}` : ""}</div>}
+                  </div>
+                  <div className="flex items-baseline gap-2">
+                    {prod.currentPrice !== null && prod.currentPrice !== undefined && (
+                      <span className="text-sm font-bold text-[#C56AFF]">
+                        {sym}{Number(prod.currentPrice).toLocaleString("en-IN")}
+                      </span>
+                    )}
+                    {prod.originalPrice && prod.originalPrice > Number(prod.currentPrice || 0) && (
+                      <span className="text-[11px] text-[#969CB3] line-through">
+                        {sym}{Number(prod.originalPrice).toLocaleString("en-IN")}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center justify-between text-[10px] text-[#969CB3]">
+                    <span>{prod.availability || prod.extractionSource}</span>
+                    {prod.productUrl && (
+                      <a
+                        href={prod.productUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="text-[#3A8DFF] hover:underline"
+                      >
+                        Source ↗
+                      </a>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </Card>
       )}
@@ -613,6 +775,7 @@ export const WebsiteToVideoPage: React.FC = () => {
                 onClick={() => {
                   setScan(h);
                   setEditedOverview(h.overview || { summary: h.companySummary || "" });
+                  setSelectedProductIds((h.productsCatalogue || []).slice(0, 6).map((p) => p.id));
                   setRenderJob(null);
                 }}
                 className="text-left p-3.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/5 transition-colors"

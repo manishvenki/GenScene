@@ -1,5 +1,5 @@
 import React from "react";
-import { interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import { Img, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
 import { SlideTheme } from "../themes";
 
 export interface RemotionSceneData {
@@ -24,6 +24,18 @@ export interface RemotionSceneData {
   processSteps?: Array<{ step: number; title: string; detail: string }>;
   checklistItems?: string[];
   warningText?: string;
+  imageUrl?: string;
+  productMeta?: {
+    name?: string;
+    brand?: string;
+    currentPrice?: number | null;
+    originalPrice?: number | null;
+    currency?: string;
+    discountText?: string;
+    availability?: string;
+    sku?: string;
+    productUrl?: string;
+  };
 }
 
 export interface SubtitleCueData {
@@ -427,6 +439,106 @@ export const SlideScene: React.FC<SlideSceneProps> = ({ scene, theme, sceneIndex
                   </div>
                 );
               })}
+            </div>
+          </div>
+        );
+      }
+
+      case "product-showcase": {
+        const pm = scene.productMeta || {};
+        const currencySym = pm.currency === "INR" ? "₹" : pm.currency === "USD" ? "$" : pm.currency === "EUR" ? "€" : pm.currency === "GBP" ? "£" : (pm.currency ? `${pm.currency} ` : "");
+        const hasPrice = pm.currentPrice !== undefined && pm.currentPrice !== null;
+        return (
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: isPortrait ? "1fr" : "0.95fr 1.05fr",
+              gap: 44 * scaleFactor,
+              alignItems: "center",
+              height: "100%",
+            }}
+          >
+            <div
+              style={{
+                background: "#ffffff",
+                borderRadius: 24 * scaleFactor,
+                padding: 24 * scaleFactor,
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                minHeight: isPortrait ? 320 * scaleFactor : 460 * scaleFactor,
+                maxHeight: 540 * scaleFactor,
+                overflow: "hidden",
+                boxShadow: `0 24px 64px rgba(0,0,0,0.42)`,
+                transform: `scale(${interpolate(enterProgress, [0, 1], [0.94, 1])})`,
+                opacity: enterProgress,
+              }}
+            >
+              {scene.imageUrl ? (
+                <Img
+                  src={scene.imageUrl}
+                  style={{
+                    maxWidth: "100%",
+                    maxHeight: isPortrait ? 280 * scaleFactor : 440 * scaleFactor,
+                    objectFit: "contain",
+                    borderRadius: 12 * scaleFactor,
+                  }}
+                />
+              ) : (
+                <div style={{ color: "#475569", fontSize: 22 * scaleFactor, fontWeight: 600 }}>
+                  {scene.title}
+                </div>
+              )}
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: 20 * scaleFactor }}>
+              <SlideHeader scene={scene} theme={theme} primary={primary} textCol={textCol} titleSize={Math.round(44 * scaleFactor)} subtitleSize={subtitleSize} scaleFactor={scaleFactor} />
+
+              {hasPrice && (
+                <div style={{ display: "flex", alignItems: "baseline", gap: 16 * scaleFactor, flexWrap: "wrap" }}>
+                  <span style={{ fontSize: 52 * scaleFactor, fontWeight: 800, color: theme.accent }}>
+                    {currencySym}{Number(pm.currentPrice).toLocaleString("en-IN")}
+                  </span>
+                  {pm.originalPrice && pm.originalPrice > Number(pm.currentPrice) && (
+                    <span style={{ fontSize: 26 * scaleFactor, color: theme.muted, textDecoration: "line-through" }}>
+                      {currencySym}{Number(pm.originalPrice).toLocaleString("en-IN")}
+                    </span>
+                  )}
+                  {pm.discountText && (
+                    <span
+                      style={{
+                        padding: `${6 * scaleFactor}px ${14 * scaleFactor}px`,
+                        borderRadius: 999,
+                        background: "rgba(16,185,129,0.18)",
+                        border: "1px solid rgba(16,185,129,0.5)",
+                        color: "#34D399",
+                        fontSize: 18 * scaleFactor,
+                        fontWeight: 700,
+                      }}
+                    >
+                      {pm.discountText}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {pm.availability && (
+                <div style={{ fontSize: 17 * scaleFactor, color: pm.availability === "InStock" ? "#34D399" : "#FBBF24", fontWeight: 600 }}>
+                  ● {pm.availability === "InStock" ? "In Stock" : pm.availability}
+                  {pm.sku ? `  ·  SKU: ${pm.sku}` : ""}
+                </div>
+              )}
+
+              {scene.bullets?.length > 0 && (
+                <div style={{ display: "flex", flexDirection: "column", gap: 12 * scaleFactor }}>
+                  {scene.bullets.slice(0, 4).map((b, idx) => (
+                    <div key={idx} style={{ display: "flex", alignItems: "flex-start", gap: 12 * scaleFactor }}>
+                      <div style={{ width: 9 * scaleFactor, height: 9 * scaleFactor, borderRadius: 999, marginTop: 9 * scaleFactor, background: primary, flexShrink: 0 }} />
+                      <span style={{ fontSize: 21 * scaleFactor, color: textCol, lineHeight: 1.4 }}>{b}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         );

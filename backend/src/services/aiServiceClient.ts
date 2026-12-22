@@ -116,4 +116,16 @@ export const aiService = {
 
   transcribeWhisper: (params: { audioPath: string; language?: string; model?: string }) =>
     callAiService<TranscribeResult>("/transcribe/whisper", "POST", params, { timeoutMs: 180_000 }),
+
+  extractWebsiteBrowser: (params: {
+    url: string;
+    timeoutMs?: number;
+    maxScrolls?: number;
+    clickLoadMore?: boolean;
+    captureScreenshot?: boolean;
+    screenshotName?: string;
+  }) =>
+    callAiService<Record<string, unknown>>("/websites/extract-browser", "POST", params, {
+      timeoutMs: (params.timeoutMs ?? 30_000) + 25_000,
+    }),
 };

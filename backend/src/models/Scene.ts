@@ -12,6 +12,7 @@ export type SceneLayout =
   | "warning"
   | "checklist"
   | "quote"
+  | "product-showcase"
   | "closing";
 
 export interface IScene extends Document {
@@ -34,6 +35,18 @@ export interface IScene extends Document {
   audioPath?: string;
   audioDurationSec?: number;
   backgroundImagePath?: string;
+  imageUrl?: string;
+  productMeta?: {
+    name?: string;
+    brand?: string;
+    currentPrice?: number | null;
+    originalPrice?: number | null;
+    currency?: string;
+    discountText?: string;
+    availability?: string;
+    sku?: string;
+    productUrl?: string;
+  };
   accentColor?: string;
   backgroundColor?: string;
   textColor?: string;
@@ -61,7 +74,7 @@ const SceneSchema = new Schema<IScene>(
     subtitle: { type: String, default: "" },
     layout: {
       type: String,
-      enum: ["cover", "agenda", "title-bullets", "split", "cards", "process-flow", "chart", "sop-step", "warning", "checklist", "quote", "closing"],
+      enum: ["cover", "agenda", "title-bullets", "split", "cards", "process-flow", "chart", "sop-step", "warning", "checklist", "quote", "product-showcase", "closing"],
       default: "title-bullets",
     },
     bullets: { type: [String], default: [] },
@@ -76,6 +89,8 @@ const SceneSchema = new Schema<IScene>(
     audioPath: { type: String, default: "" },
     audioDurationSec: { type: Number, default: 0 },
     backgroundImagePath: { type: String, default: "" },
+    imageUrl: { type: String, default: "" },
+    productMeta: { type: Schema.Types.Mixed, default: null },
     accentColor: { type: String, default: "" },
     backgroundColor: { type: String, default: "" },
     textColor: { type: String, default: "" },

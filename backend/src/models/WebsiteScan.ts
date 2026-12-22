@@ -41,6 +41,38 @@ export interface IWebsiteCompanyOverview {
   summary: string;
 }
 
+export interface IWebsiteProductItem {
+  id: string;
+  name: string;
+  description?: string;
+  brand?: string;
+  sku?: string;
+  category?: string;
+  currentPrice?: number | null;
+  originalPrice?: number | null;
+  currency?: string;
+  discountText?: string;
+  availability?: string;
+  imageUrl?: string;
+  localImageUrl?: string;
+  productUrl?: string;
+  sourceUrl?: string;
+  extractionSource?: string;
+  selected?: boolean;
+}
+
+export interface IWebsiteVisualAsset {
+  url: string;
+  localUrl?: string;
+  alt?: string;
+  width?: number;
+  height?: number;
+  kind?: string;
+  pageUrl?: string;
+  contentType?: string;
+  status: "cached" | "remote" | "failed";
+}
+
 export interface IWebsiteScan extends Document {
   ownerId: Types.ObjectId;
   projectId?: Types.ObjectId;
@@ -52,11 +84,27 @@ export interface IWebsiteScan extends Document {
   maxDepth: number;
   autoCreateVideo: boolean;
   autoRender: boolean;
+  videoObjective?: string;
   targetDurationSec: number;
   voiceProvider: string;
   voiceId: string;
   theme: string;
   aspectRatio: "16:9" | "9:16" | "1:1";
+  websiteType?: string;
+  extractionMethodsUsed?: string[];
+  extractionConfidence?: "high" | "medium" | "low";
+  totalItemsReported?: number | null;
+  totalItemsReportedText?: string;
+  breadcrumbs?: string[];
+  promotionalBanners?: string[];
+  productsCatalogue?: IWebsiteProductItem[];
+  visualAssets?: IWebsiteVisualAsset[];
+  screenshotFilename?: string;
+  factVsInference?: {
+    extractedFacts: string[];
+    aiInterpretations: string[];
+  };
+  stageTimings?: Record<string, number>;
   robotsAllowed: boolean;
   robotsNote: string;
   crawlDelayMs: number;
@@ -120,11 +168,27 @@ const WebsiteScanSchema = new Schema<IWebsiteScan>(
     maxDepth: { type: Number, default: 2 },
     autoCreateVideo: { type: Boolean, default: false },
     autoRender: { type: Boolean, default: false },
+    videoObjective: { type: String, default: "auto" },
     targetDurationSec: { type: Number, default: 90 },
     voiceProvider: { type: String, default: "edge" },
     voiceId: { type: String, default: "en-IN-PrabhatNeural" },
     theme: { type: String, default: "midnight-purple" },
     aspectRatio: { type: String, enum: ["16:9", "9:16", "1:1"], default: "16:9" },
+    websiteType: { type: String, default: "" },
+    extractionMethodsUsed: { type: [String], default: [] },
+    extractionConfidence: { type: String, enum: ["high", "medium", "low"], default: "medium" },
+    totalItemsReported: { type: Number, default: null },
+    totalItemsReportedText: { type: String, default: "" },
+    breadcrumbs: { type: [String], default: [] },
+    promotionalBanners: { type: [String], default: [] },
+    productsCatalogue: { type: [Schema.Types.Mixed] as unknown as [], default: [] },
+    visualAssets: { type: [Schema.Types.Mixed] as unknown as [], default: [] },
+    screenshotFilename: { type: String, default: "" },
+    factVsInference: {
+      extractedFacts: { type: [String], default: [] },
+      aiInterpretations: { type: [String], default: [] },
+    },
+    stageTimings: { type: Schema.Types.Mixed, default: {} },
     robotsAllowed: { type: Boolean, default: true },
     robotsNote: { type: String, default: "" },
     crawlDelayMs: { type: Number, default: 0 },

@@ -265,12 +265,19 @@ Copy `.env.example` to `.env` (never commit `.env`!). Per-service templates are 
 
 ## Website Crawling & Document Processing
 
-- **Website Crawler**:
-  - Allows only `http://` and `https://` protocols.
-  - Blocks `localhost`, `.local`, `.internal`, link-local (`169.254.0.0/16`), RFC-1918 private IPs, and IPv6 loopback/ULA addresses.
-  - Revalidates resolved DNS IPs on every redirect hop.
-  - Checks `robots.txt` before crawling and enforces configurable page count and crawl depth limits.
-  - Strips navigation/footer/script noise and deduplicates repeated paragraphs.
+- **Multi-Layer Website Intelligence Engine** (`ai-service/services/browser_extractor.py`, `backend/src/services/websitePipeline.ts`, `assetDownloader.ts`):
+  - **Layer 1 — Real Browser Rendering (Playwright Chromium)**: Runs in an isolated worker subprocess (`--worker`) for Windows Uvicorn compatibility and clean memory cleanup. Progressively scrolls for lazy-loaded content, handles bounded Load More actions, gently dismisses cookie dialogs, detects anti-bot/CAPTCHA gates honestly (never bypasses them), and captures page screenshots.
+  - **Layer 2 — Structured Data Extraction**: Parses JSON-LD / Schema.org (`Product`, `ItemList`, `CollectionPage`, `BreadcrumbList`, `Organization`), Open Graph, Twitter Cards, and canonical URLs.
+  - **Layer 3 — Generic Semantic DOM Extraction**: Zero site-specific hardcoded selectors. Extracts headings, paragraphs, tables, promotional banners, visible item counts (e.g., `"274 items found"`), contact details, and repeated product cards (merging current prices, strikethrough original prices, discounts, SKUs, and availability).
+  - **Layer 4 — Safe Visual Asset Caching**: Downloads and caches eligible product photos, logos, and banners under `storage/assets/website-cache/` with SSRF validation, redirect revalidation, MIME checks, 5 MB cap, and SHA-256 deduplication.
+  - **Layer 5 — AI Classification & Product Showcase Scenes**: Classifies site type (`ecommerce`, `corporate`, `saas`, `catalogue`, `education`, `healthcare`, `services`, `news`, `other`), separates **Extracted Facts** from **AI Interpretations**, and renders real **`product-showcase`** Remotion scenes displaying the **actual cached product photographs, verified prices, discounts, availability, and source attribution**.
+  - **SSRF & Policy Guards**: Allows only `http://`/`https://`, blocks `localhost`, private IPv4/IPv6, link-local/metadata endpoints, revalidates DNS on redirects, respects `robots.txt` + `Crawl-Delay`, and enforces 2 MB HTML limits.
+
+### Real E-Commerce Video Output Preview
+Captured directly from a real `1920×1080` MP4 rendered from `https://www.fastrack.in/shop/accessories?lang=en_IN` (zero hardcoded selectors, zero stock photo substitutes):
+
+![Fastrack Product Showcase Frame](docs/screenshots/fastrack-product-frame.jpg)
+
 - **Document Extractor (`PyMuPDF`, `python-docx`, `openpyxl`, `pandas`, `python-pptx`)**:
   - Preserves page structure, headings, tables, worksheets, numeric column metrics, and PowerPoint speaker notes.
   - Flags SOP-like DOCX files automatically and recommends slide/chart layouts.

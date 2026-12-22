@@ -29,7 +29,27 @@ import {
   normalizeQualityProfile,
 } from "./videoEncoder";
 
+import { getWebsiteAssetCacheDir } from "./assetDownloader";
+
 const execFileAsync = promisify(execFile);
+
+function resolveRenderImageUrl(rawUrl?: string): string {
+  if (!rawUrl) return "";
+  if (rawUrl.startsWith("/api/websites/assets/")) {
+    const filename = path.basename(rawUrl);
+    const full = path.join(getWebsiteAssetCacheDir(), filename);
+    if (fs.existsSync(full)) {
+      const ext = path.extname(filename).toLowerCase();
+      const mime = ext === ".png" ? "image/png" : ext === ".webp" ? "image/webp" : ext === ".gif" ? "image/gif" : "image/jpeg";
+      const buf = fs.readFileSync(full);
+      if (buf.byteLength <= 4 * 1024 * 1024) {
+        return `data:${mime};base64,${buf.toString("base64")}`;
+      }
+      return `http://127.0.0.1:${env.API_PORT}${rawUrl}`;
+    }
+  }
+  return rawUrl;
+}
 
 let cachedBundleUrl: string | null = null;
 const cancelledJobs = new Set<string>();
@@ -323,6 +343,8 @@ export async function executeRenderJob(jobId: string): Promise<void> {
           processSteps: sc.processSteps || [],
           checklistItems: sc.checklistItems || [],
           warningText: sc.warningText || "",
+          imageUrl: resolveRenderImageUrl(sc.imageUrl),
+          productMeta: sc.productMeta || undefined,
         },
         localCues,
         durationSec: finalDur,

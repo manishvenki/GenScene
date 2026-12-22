@@ -1,4 +1,5 @@
 import React from "react";
+import { apiUrl } from "../../lib/api";
 import { SLIDE_THEMES } from "../../lib/utils";
 import { Scene } from "../../types";
 
@@ -85,7 +86,48 @@ export const SlidePreview: React.FC<SlidePreviewProps> = ({
           </p>
         )}
 
-        {scene.layout === "warning" ? (
+        {scene.layout === "product-showcase" ? (
+          <div className="mt-3 grid grid-cols-12 gap-4 items-center">
+            <div className="col-span-5 bg-white rounded-xl p-2 flex items-center justify-center aspect-square overflow-hidden">
+              {scene.imageUrl ? (
+                <img
+                  src={apiUrl(scene.imageUrl)}
+                  alt={scene.title}
+                  className="max-w-full max-h-full object-contain rounded-lg"
+                />
+              ) : (
+                <span className="text-[10px] text-slate-500 text-center">{scene.title}</span>
+              )}
+            </div>
+            <div className="col-span-7 space-y-2">
+              {scene.productMeta?.currentPrice !== undefined && scene.productMeta?.currentPrice !== null && (
+                <div className="flex items-baseline gap-2 flex-wrap">
+                  <span className="text-xl font-extrabold" style={{ color: theme.accent }}>
+                    {scene.productMeta.currency === "INR" ? "₹" : scene.productMeta.currency === "USD" ? "$" : ""}
+                    {Number(scene.productMeta.currentPrice).toLocaleString("en-IN")}
+                  </span>
+                  {scene.productMeta.originalPrice && scene.productMeta.originalPrice > Number(scene.productMeta.currentPrice) && (
+                    <span className="text-xs line-through opacity-60">
+                      {scene.productMeta.currency === "INR" ? "₹" : scene.productMeta.currency === "USD" ? "$" : ""}
+                      {Number(scene.productMeta.originalPrice).toLocaleString("en-IN")}
+                    </span>
+                  )}
+                  {scene.productMeta.discountText && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">
+                      {scene.productMeta.discountText}
+                    </span>
+                  )}
+                </div>
+              )}
+              {scene.bullets?.slice(0, 3).map((b, i) => (
+                <div key={i} className="text-xs opacity-90 flex items-start gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full mt-1.5 shrink-0" style={{ background: primary }} />
+                  <span>{b}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : scene.layout === "warning" ? (
           <div className="mt-4 p-4 rounded-xl bg-amber-500/15 border border-amber-400/50 text-amber-200 text-xs md:text-sm font-medium">
             ⚠ {scene.warningText || scene.bullets?.[0] || scene.narration}
           </div>

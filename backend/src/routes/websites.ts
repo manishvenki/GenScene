@@ -1,10 +1,14 @@
+import fs from "fs";
+import path from "path";
 import { Router } from "express";
 import { z } from "zod";
 import { requireAuth, AuthRequest } from "../middleware/auth";
 import { validatePublicUrl } from "../middleware/security";
+import { storageDir } from "../config/storage";
 import { ExtractedContent } from "../models/ExtractedContent";
 import { RenderJob } from "../models/RenderJob";
 import { WebsiteScan } from "../models/WebsiteScan";
+import { getWebsiteAssetCacheDir } from "../services/assetDownloader";
 import { normalizeCrawlUrl } from "../services/crawler";
 import {
   cancelWebsiteScan,
@@ -20,11 +24,42 @@ const CreateJobSchema = z.object({
   maxDepth: z.number().int().min(0).max(3).default(2),
   autoCreateVideo: z.boolean().default(false),
   autoRender: z.boolean().default(false),
+  videoObjective: z.string().default("auto"),
   targetDurationSec: z.number().int().min(30).max(360).default(90),
   voiceProvider: z.string().default("edge"),
   voiceId: z.string().default("en-IN-PrabhatNeural"),
   theme: z.string().default("midnight-purple"),
   aspectRatio: z.enum(["16:9", "9:16", "1:1"]).default("16:9"),
+});
+
+// Safely serve cached public website assets (product photos, logos, banners) for preview & Remotion
+router.get("/assets/:filename", (req, res) => {
+  const name = path.basename(req.params.filename);
+  if (!/^[a-f0-9]{16,32}\.(jpg|jpeg|png|webp|gif)$/i.test(name)) {
+    res.status(400).json({ error: "Invalid asset filename." });
+    return;
+  }
+  const full = path.join(getWebsiteAssetCacheDir(), name);
+  if (!fs.existsSync(full)) {
+    res.status(404).json({ error: "Cached asset not found." });
+    return;
+  }
+  res.setHeader("Cache-Control", "public, max-age=86400");
+  res.sendFile(full);
+});
+
+router.get("/screenshots/:filename", (req, res) => {
+  const name = path.basename(req.params.filename);
+  if (!/^[a-zA-Z0-9_-]{4,48}\.png$/i.test(name)) {
+    res.status(400).json({ error: "Invalid screenshot filename." });
+    return;
+  }
+  const full = path.join(storageDir("assets"), "website-shots", name);
+  if (!fs.existsSync(full)) {
+    res.status(404).json({ error: "Screenshot not found." });
+    return;
+  }
+  res.sendFile(full);
 });
 
 router.get("/", requireAuth, async (req: AuthRequest, res, next) => {
@@ -70,6 +105,7 @@ router.post("/jobs", requireAuth, async (req: AuthRequest, res, next) => {
       maxDepth: data.maxDepth,
       autoCreateVideo: data.autoCreateVideo,
       autoRender: data.autoRender,
+      videoObjective: data.videoObjective,
       targetDurationSec: data.targetDurationSec,
       voiceProvider: data.voiceProvider,
       voiceId: data.voiceId,
@@ -245,6 +281,8 @@ router.post("/:id/generate-video", requireAuth, async (req: AuthRequest, res, ne
       voiceId: z.string().optional(),
       theme: z.string().optional(),
       aspectRatio: z.enum(["16:9", "9:16", "1:1"]).optional(),
+      videoObjective: z.string().optional(),
+      selectedProductIds: z.array(z.string()).optional(),
       autoRender: z.boolean().default(false),
     });
     const opts = schema.parse(req.body || {});

@@ -77,6 +77,7 @@ router.put("/:id", requireAuth, async (req: AuthRequest, res, next) => {
       "badge", "lowerThird", "logoText", "transition", "animation", "durationSec",
       "accentColor", "backgroundColor", "textColor", "backgroundImagePath",
       "chartData", "processSteps", "checklistItems", "warningText",
+      "imageUrl", "productMeta",
       "volume", "fadeInSec", "fadeOutSec", "trimStartSec", "trimEndSec",
     ];
     const updates: Record<string, unknown> = {};

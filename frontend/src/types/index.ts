@@ -89,6 +89,18 @@ export interface Scene {
   checklistItems?: string[];
   warningText?: string;
   chartData?: Array<{ label: string; value: number }>;
+  imageUrl?: string;
+  productMeta?: {
+    name?: string;
+    brand?: string;
+    currentPrice?: number | null;
+    originalPrice?: number | null;
+    currency?: string;
+    discountText?: string;
+    availability?: string;
+    sku?: string;
+    productUrl?: string;
+  };
   volume?: number;
   fadeInSec?: number;
   fadeOutSec?: number;

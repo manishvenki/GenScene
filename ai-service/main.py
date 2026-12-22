@@ -13,6 +13,7 @@ from services.gemini_service import AIProviderError, generate_with_gemini
 from services.groq_service import generate_with_groq, transcribe_with_groq
 from services.whisper_service import is_whisper_available, transcribe_local
 from services.tts_service import list_voices, synthesize_speech
+from services.browser_extractor import extract_website_with_browser
 
 app = FastAPI(title="GenScene AI Service", version="1.0.0")
 
@@ -50,6 +51,15 @@ class TranscribeRequest(BaseModel):
     audioPath: str
     language: str | None = None
     model: str | None = None
+
+
+class BrowserExtractRequest(BaseModel):
+    url: str
+    timeoutMs: int = Field(default=30000, ge=5000, le=60000)
+    maxScrolls: int = Field(default=4, ge=1, le=8)
+    clickLoadMore: bool = True
+    captureScreenshot: bool = False
+    screenshotName: str | None = None
 
 
 def _ensure_in_storage(file_path: str) -> Path:
@@ -161,3 +171,20 @@ async def api_transcribe_whisper(req: TranscribeRequest) -> dict[str, Any]:
         raise HTTPException(status_code=404, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Whisper transcription failed: {e}")
+
+
+@app.post("/websites/extract-browser")
+async def api_extract_website_browser(req: BrowserExtractRequest) -> dict[str, Any]:
+    try:
+        return await extract_website_with_browser(
+            url=req.url,
+            timeout_ms=req.timeoutMs,
+            max_scrolls=req.maxScrolls,
+            click_load_more=req.clickLoadMore,
+            capture_screenshot=req.captureScreenshot,
+            screenshot_name=req.screenshotName,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Browser extraction failed ({type(e).__name__}): {e}")
