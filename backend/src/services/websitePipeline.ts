@@ -490,17 +490,24 @@ export async function runWebsiteScanJob(scanId: string): Promise<void> {
     await updateStage("crawling", 3, 22, `Rendering ${httpCrawl.domain} in Chromium (JavaScript, JSON-LD & lazy images)...`);
 
     let browserData: Record<string, unknown> | null = null;
-    try {
-      browserData = await aiService.extractWebsiteBrowser({
-        url: scan.url,
-        timeoutMs: 30_000,
-        maxScrolls: 4,
-        clickLoadMore: true,
-        captureScreenshot: true,
-        screenshotName: `scan-${scanId.slice(-8)}`,
-      });
-    } catch (err) {
-      console.warn("[WebsitePipeline] Browser extraction unavailable, falling back to HTTP+Cheerio:", err);
+    let browserErrMsg = "";
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        browserData = await aiService.extractWebsiteBrowser({
+          url: scan.url,
+          timeoutMs: 35_000,
+          maxScrolls: 4,
+          clickLoadMore: true,
+          captureScreenshot: true,
+          screenshotName: `scan-${scanId.slice(-8)}`,
+        });
+        browserErrMsg = "";
+        break;
+      } catch (err) {
+        browserErrMsg = err instanceof Error ? err.message : String(err);
+        console.warn(`[WebsitePipeline] Browser extraction attempt ${attempt + 1} failed:`, browserErrMsg);
+        if (attempt === 0) await new Promise((r) => setTimeout(r, 1200));
+      }
     }
 
     const methodsUsed = new Set<string>(["http-cheerio"]);
@@ -629,14 +636,17 @@ export async function runWebsiteScanJob(scanId: string): Promise<void> {
     }
 
     if (!combinedText.trim() && productsCatalogue.length === 0) {
+      const reason = browserData?.isBlocked
+        ? "Website appears protected by an anti-bot or CAPTCHA challenge. GenScene does not bypass access restrictions."
+        : browserErrMsg
+        ? `Browser extraction encountered an issue: ${browserErrMsg.slice(0, 220)}`
+        : "No readable public content could be extracted from this website.";
       await WebsiteScan.findByIdAndUpdate(scanId, {
         status: "failed",
         stage: "failed",
         progress: 100,
-        stageMessage: browserData?.isBlocked
-          ? "Website appears protected by an anti-bot or CAPTCHA challenge. GenScene does not bypass access restrictions."
-          : "No readable public content could be extracted from this website.",
-        errorMessage: "Blocked or empty public content.",
+        stageMessage: reason,
+        errorMessage: reason,
         extractionMethodsUsed: Array.from(methodsUsed),
       });
       return;

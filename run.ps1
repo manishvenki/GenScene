@@ -82,7 +82,7 @@ if ($Rebuild -or -not (Test-Path "$Root\backend\dist\index.js")) {
 
 # 7. Launch all 3 services in dedicated labeled windows
 Write-Host "[INFO] Starting FastAPI AI Service on http://127.0.0.1:$AiPort ..." -ForegroundColor Cyan
-$aiCmd = "`$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'); Set-Location '$Root'; python -m uvicorn main:app --app-dir ai-service --host 127.0.0.1 --port $AiPort --reload"
+$aiCmd = "`$env:PYTHONUTF8 = '1'; `$env:PYTHONIOENCODING = 'utf-8'; `$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'); Set-Location '$Root'; python -m uvicorn main:app --app-dir ai-service --host 127.0.0.1 --port $AiPort --reload"
 Start-Process powershell -ArgumentList "-NoExit", "-Command", $aiCmd -WindowStyle Normal
 
 Write-Host "[INFO] Starting Express Backend API on http://localhost:$BackendPort ..." -ForegroundColor Cyan

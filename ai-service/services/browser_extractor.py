@@ -479,7 +479,18 @@ def _sync_extract_page(
 
             page.route("**/*", route_filter)
 
-            resp = page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+            last_goto_err: Exception | None = None
+            resp = None
+            for goto_attempt in range(2):
+                try:
+                    resp = page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
+                    break
+                except Exception as ge:
+                    last_goto_err = ge
+                    if goto_attempt == 0:
+                        page.wait_for_timeout(1200)
+                        continue
+                    raise last_goto_err
             http_status = resp.status if resp else 0
             page.wait_for_timeout(3800)
 
@@ -611,6 +622,9 @@ async def extract_website_with_browser(
     })
 
     def _run_subprocess() -> dict[str, Any]:
+        import os
+
+        child_env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
         proc = subprocess.run(
             [sys.executable, str(Path(__file__).resolve()), "--worker"],
             input=payload,
@@ -618,6 +632,7 @@ async def extract_website_with_browser(
             capture_output=True,
             encoding="utf-8",
             errors="replace",
+            env=child_env,
             timeout=max(45, int(timeout_ms / 1000) + 35),
         )
         if proc.returncode != 0:
@@ -635,6 +650,11 @@ if __name__ == "__main__":
     import sys
 
     if "--worker" in sys.argv:
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+            sys.stdin.reconfigure(encoding="utf-8", errors="replace")  # type: ignore[attr-defined]
+        except Exception:
+            pass
         args = json.loads(sys.stdin.read())
         shot = Path(args["screenshotPath"]) if args.get("screenshotPath") else None
         result = _sync_extract_page(
@@ -645,4 +665,5 @@ if __name__ == "__main__":
             capture_screenshot=bool(args.get("captureScreenshot", False)),
             screenshot_path=shot,
         )
-        print("RESULT_JSON:" + json.dumps(result, ensure_ascii=False))
+        # ensure_ascii=True guarantees safe stdout transport across Windows cp1252 and UTF-8 alike
+        print("RESULT_JSON:" + json.dumps(result, ensure_ascii=True))
