@@ -120,6 +120,27 @@ export interface RenderJob {
   stageMessage: string;
   resolution: string;
   fps: number;
+  quality?: "fast" | "balanced" | "high" | "draft" | "standard";
+  incrementalEnabled?: boolean;
+  encoderUsed?: string;
+  concurrencyUsed?: number;
+  renderTimeSec?: number;
+  stageTimings?: {
+    preparingMs?: number;
+    narratingMs?: number;
+    subtitlesMs?: number;
+    audioMixMs?: number;
+    renderingMs?: number;
+    encodingMs?: number;
+    verifyingMs?: number;
+    totalMs?: number;
+  };
+  cacheStats?: {
+    sceneHits: number;
+    sceneMisses: number;
+    audioHits: number;
+    audioMisses: number;
+  };
   durationSec?: number;
   fileSizeBytes?: number;
   errorMessage?: string;

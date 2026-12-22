@@ -280,14 +280,65 @@ Copy `.env.example` to `.env` (never commit `.env`!). Per-service templates are 
 
 ## Video Rendering Workflow
 
-1. Validate storyboard scenes from MongoDB.
-2. Synthesize narration per scene (cached per scene, 350ms pacing, retry/fallback enabled).
-3. Pad each clip with exact timing so FFmpeg audio and Remotion video stay synchronized.
-4. Build word-level subtitle cues and write `.srt` and `.vtt` files.
-5. Concatenate narration and optionally mix an original, royalty-free FFmpeg-synthesized ambient corporate music bed with `loudnorm` loudness normalization.
-6. Render visual scenes and word-highlighting subtitles via **Remotion** (`1920×1080`, `1080×1920`, or `1080×1080` at `24`, `25`, or `30` FPS).
-7. Mux final MP4 (`H.264` + `AAC`, `+faststart`) and extract a preview thumbnail.
-8. Verify output strictly with **FFprobe** (valid `h264` video stream, `aac` audio stream, nonzero size, valid duration) **before** marking the job `completed`.
+1. Validate storyboard scenes from MongoDB and detect safe CPU/RAM-aware concurrency plus available FFmpeg encoders (`GET /api/renders/capabilities`).
+2. Synthesize narration per scene through a **bounded worker pool** with a **SHA-256 audio cache** (unchanged text/voice/rate/pitch skips TTS API calls completely).
+3. Pad each clip in parallel with exact timing so FFmpeg audio and Remotion video stay synchronized.
+4. Build word-level subtitle cues (global + per-scene local cues) and write `.srt` and `.vtt` files.
+5. Concatenate narration and mix a **cached royalty-free ambient corporate music bed** with `loudnorm` loudness normalization.
+6. Render only uncached scenes using a **single reused Remotion browser instance** (`openBrowser`) and a **SHA-256 per-scene incremental segment cache** (`storage/renders/scene-cache/`).
+7. Assemble final MP4 via **FFmpeg stream-copy concat (`-c:v copy`) + single AAC audio mux** (`+faststart`), eliminating double H.264 re-encoding.
+8. Verify output strictly with **FFprobe** (`h264`, `aac`, nonzero size, valid duration) **before** marking the job `completed`.
+
+---
+
+## Rendering Performance & Optimization
+
+GenScene includes a hardware-aware, incrementally cached rendering pipeline (`backend/src/services/videoEncoder.ts`, `renderCache.ts`, `music.ts`, `renderPipeline.ts`).
+
+### Encoding Profiles (All 1080p Capable)
+
+| Profile | x264 Preset | CRF | Remotion Capture | Audio Bitrate | Recommended Use |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **Fast** | `veryfast` | `26` | `jpeg` (`80`) | `128k` | Rapid previews and draft exports |
+| **Balanced** *(default)* | `faster` | `22` | `jpeg` (`88`) | `192k` | Everyday professional exports |
+| **High Quality** | `medium` | `19` | `png` | `192k` | Final production mastering |
+
+### Hardware & Resource Adaptation
+- Automatically probes `h264_nvenc`, `h264_qsv`, `h264_amf`, and `libx264` with a real 0.4s synthetic encode before use — never assumes GPU availability.
+- Scales Remotion browser concurrency and FFmpeg thread count safely from actual CPU cores and free RAM (`1` worker when free RAM `< 1.8 GB`, up to `4` on high-memory machines).
+- Uses throttled DB progress writes (every `2s` or `>= 5%` change) and prevents duplicate concurrent render jobs per project.
+
+### Key Optimizations
+- **Eliminated double H.264 re-encoding**: Final mux uses `-c:v copy` instead of re-encoding Remotion's H.264 output through `libx264 -preset medium`.
+- **Single reused Chromium instance**: Uncached scenes share one `openBrowser("chrome")` instance instead of launching/closing Chromium per scene.
+- **Per-scene incremental SHA-256 cache**: Editing 1 scene re-renders only that scene while reusing all unchanged cached segments. Cache keys include scene content, local subtitle cues, theme, resolution, FPS, CRF, and quality profile — stale scenes are never reused.
+- **Content-hash TTS audio cache**: Identical `(text, provider, voice, rate, pitch)` reuses cached MP3 + word timestamps with zero API calls.
+- **Cached ambient corporate music bed**: Pre-renders a 45s master bed once in `storage/audio/music-cache/` and loops/trims/fades in `< 0.2s`.
+- **Automatic cleanup**: Per-job temp directories are deleted in `finally` while keeping reusable segment/audio caches intact.
+
+### Measured Benchmark Results
+
+Measured via `npx --prefix backend tsx backend/scripts/benchmark_render.ts` on identical **3-scene, 1920×1080, 24 FPS (12s / 288 frames)** Project63 scenes (`Intel Core i3-8145U`, 4 logical cores, `7.89 GB` RAM, `h264_qsv` detected, `libx264` used for Remotion segments):
+
+| Metric | Baseline (Previous) | Optimized Balanced (Cold) | Optimized Balanced (1 Scene Edited) | Optimized Fast (Cold) |
+| :--- | :---: | :---: | :---: | :---: |
+| **Music Prep** | `0.89s` | `2.71s` *(one-time master)* | **`0.11s`** (`8.3×` faster) | **`0.19s`** (`4.6×` faster) |
+| **Scene Rendering** | `57.73s` | **`40.48s`** (`-29.9%`) | **`11.95s`** (`-79.3%`, 2/3 cached) | **`32.42s`** (`-43.8%`) |
+| **Mux & Encoding** | `7.62s` *(double x264)* | **`0.39s`** (`19.7×` faster) | **`0.38s`** (`20.2×` faster) | **`0.35s`** (`22.1×` faster) |
+| **Total Render Time** | **`66.23s`** | **`43.57s`** (**`1.52×`, `-34.2%`**) | **`12.44s`** (**`5.32×`, `-81.2%`**) | **`32.96s`** (**`2.01×`, `-50.2%`**) |
+| **Output Size** | `816 KB` | `1,049 KB` | `1,057 KB` | **`566 KB`** (`-30.6%`) |
+| **FFprobe Streams** | `h264 1920×1080 + aac` | `h264 1920×1080 + aac` | `h264 1920×1080 + aac` | `h264 1920×1080 + aac` |
+
+### Run the Benchmark Yourself
+
+```bash
+npx --prefix backend tsx backend/scripts/benchmark_render.ts
+```
+
+### Troubleshooting Slow Rendering
+- Select **Fast (CRF 26)** in the Video Editor toolbar for rapid draft reviews; switch to **Balanced** or **High Quality** for final exports.
+- Editing a single scene automatically hits the incremental cache so only the modified scene re-renders.
+- Close memory-heavy apps on 8 GB machines so GenScene can safely raise Chromium concurrency from `1` to `2`.
 
 ---
 

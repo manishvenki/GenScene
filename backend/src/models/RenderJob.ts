@@ -1,5 +1,16 @@
 import mongoose, { Document, Schema, Types } from "mongoose";
 
+export interface IRenderStageTimings {
+  preparingMs?: number;
+  narratingMs?: number;
+  subtitlesMs?: number;
+  audioMixMs?: number;
+  renderingMs?: number;
+  encodingMs?: number;
+  verifyingMs?: number;
+  totalMs?: number;
+}
+
 export interface IRenderJob extends Document {
   ownerId: Types.ObjectId;
   projectId: Types.ObjectId;
@@ -9,9 +20,19 @@ export interface IRenderJob extends Document {
   resolution: string;
   aspectRatio: string;
   fps: number;
-  quality: "draft" | "standard" | "high";
+  quality: "fast" | "balanced" | "high" | "draft" | "standard";
   burnSubtitles: boolean;
   includeMusic: boolean;
+  incrementalEnabled: boolean;
+  encoderUsed?: string;
+  concurrencyUsed?: number;
+  stageTimings?: IRenderStageTimings;
+  cacheStats?: {
+    sceneHits: number;
+    sceneMisses: number;
+    audioHits: number;
+    audioMisses: number;
+  };
   outputPath?: string;
   srtPath?: string;
   vttPath?: string;
@@ -42,10 +63,15 @@ const RenderJobSchema = new Schema<IRenderJob>(
     stageMessage: { type: String, default: "Queued for rendering" },
     resolution: { type: String, default: "1920x1080" },
     aspectRatio: { type: String, default: "16:9" },
-    fps: { type: Number, default: 30 },
-    quality: { type: String, enum: ["draft", "standard", "high"], default: "standard" },
+    fps: { type: Number, default: 24 },
+    quality: { type: String, enum: ["fast", "balanced", "high", "draft", "standard"], default: "balanced" },
     burnSubtitles: { type: Boolean, default: true },
     includeMusic: { type: Boolean, default: true },
+    incrementalEnabled: { type: Boolean, default: true },
+    encoderUsed: { type: String, default: "" },
+    concurrencyUsed: { type: Number, default: 1 },
+    stageTimings: { type: Schema.Types.Mixed, default: {} },
+    cacheStats: { type: Schema.Types.Mixed, default: { sceneHits: 0, sceneMisses: 0, audioHits: 0, audioMisses: 0 } },
     outputPath: { type: String, default: "" },
     srtPath: { type: String, default: "" },
     vttPath: { type: String, default: "" },

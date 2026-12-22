@@ -26,6 +26,7 @@ export const VideoEditorPage: React.FC = () => {
   const [playheadSec, setPlayheadSec] = useState(0);
   const [saving, setSaving] = useState(false);
   const [rendering, setRendering] = useState(false);
+  const [renderQuality, setRenderQuality] = useState<"fast" | "balanced" | "high">("balanced");
   const [activeJob, setActiveJob] = useState<RenderJob | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -251,9 +252,10 @@ export const VideoEditorPage: React.FC = () => {
           projectId: project._id,
           resolution: project.resolution,
           fps: project.fps,
-          quality: "standard",
+          quality: renderQuality,
           burnSubtitles: project.subtitleEnabled,
           includeMusic: project.musicEnabled,
+          incrementalEnabled: true,
         }),
       });
       setActiveJob(job);
@@ -314,6 +316,16 @@ export const VideoEditorPage: React.FC = () => {
           <Button variant="ghost" size="sm" onClick={handleUndo} disabled={!historyPast.length} title="Undo"><Undo2 className="w-4 h-4" /></Button>
           <Button variant="ghost" size="sm" onClick={handleRedo} disabled={!historyFuture.length} title="Redo"><Redo2 className="w-4 h-4" /></Button>
           <Button variant="secondary" size="sm" onClick={handleSaveScene} loading={saving} disabled={!selectedScene}><Save className="w-3.5 h-3.5" /> Save</Button>
+          <select
+            value={renderQuality}
+            onChange={(e) => setRenderQuality(e.target.value as "fast" | "balanced" | "high")}
+            className="gs-input text-xs py-1.5"
+            title="Encoding preset"
+          >
+            <option value="fast">Fast (CRF 26)</option>
+            <option value="balanced">Balanced (CRF 22)</option>
+            <option value="high">High Quality (CRF 19)</option>
+          </select>
           <Button size="sm" onClick={handleRender} loading={rendering} disabled={!scenes.length}><Film className="w-3.5 h-3.5" /> Render MP4</Button>
         </div>
       </div>
@@ -341,6 +353,20 @@ export const VideoEditorPage: React.FC = () => {
               style={{ width: `${activeJob.progress}%` }}
             />
           </div>
+          {activeJob.status === "completed" && activeJob.stageTimings?.totalMs ? (
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#969CB3] pt-0.5">
+              <span>Total: <strong className="text-[#F7F7FC]">{(activeJob.stageTimings.totalMs / 1000).toFixed(1)}s</strong></span>
+              {activeJob.stageTimings.narratingMs !== undefined && <span>Audio/TTS: {(activeJob.stageTimings.narratingMs / 1000).toFixed(1)}s</span>}
+              {activeJob.stageTimings.renderingMs !== undefined && <span>Scenes: {(activeJob.stageTimings.renderingMs / 1000).toFixed(1)}s</span>}
+              {activeJob.stageTimings.encodingMs !== undefined && <span>Mux: {(activeJob.stageTimings.encodingMs / 1000).toFixed(1)}s</span>}
+              {activeJob.cacheStats && (
+                <span className="text-emerald-400">
+                  Cache: {activeJob.cacheStats.sceneHits} scene hits / {activeJob.cacheStats.audioHits} audio hits
+                </span>
+              )}
+              {activeJob.encoderUsed && <span className="truncate max-w-md">{activeJob.encoderUsed}</span>}
+            </div>
+          ) : null}
           {activeJob.errorMessage && (
             <div className="flex items-center justify-between gap-3 pt-1">
               <span className="text-xs text-red-300 truncate">{activeJob.errorMessage}</span>

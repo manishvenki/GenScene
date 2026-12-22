@@ -15,6 +15,9 @@ export interface GenSceneVideoProps {
   cues: SubtitleCueData[];
   subtitleStyle?: SubtitleStyleData;
   disclaimer?: string;
+  /** Optional offset for incremental single-scene rendering so slide counters & progress bar stay exact. */
+  sceneIndexOffset?: number;
+  totalSceneCount?: number;
 }
 
 export const GenSceneVideo: React.FC<GenSceneVideoProps> = ({
@@ -23,9 +26,12 @@ export const GenSceneVideo: React.FC<GenSceneVideoProps> = ({
   cues,
   subtitleStyle,
   disclaimer,
+  sceneIndexOffset = 0,
+  totalSceneCount,
 }) => {
   const { fps } = useVideoConfig();
   const theme = getTheme(themeId);
+  const fullSceneTotal = totalSceneCount && totalSceneCount > 0 ? totalSceneCount : scenes.length;
 
   let cursorFrame = 0;
   return (
@@ -39,8 +45,8 @@ export const GenSceneVideo: React.FC<GenSceneVideoProps> = ({
             <SlideScene
               scene={scene}
               theme={theme}
-              sceneIndex={idx}
-              totalScenes={scenes.length}
+              sceneIndex={sceneIndexOffset + idx}
+              totalScenes={fullSceneTotal}
               disclaimer={disclaimer}
             />
           </Sequence>

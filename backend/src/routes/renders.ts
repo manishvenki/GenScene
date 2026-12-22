@@ -4,6 +4,11 @@ import { requireAuth, AuthRequest } from "../middleware/auth";
 import { Project } from "../models/Project";
 import { RenderJob } from "../models/RenderJob";
 import { cancelRenderJob, executeRenderJob } from "../services/renderPipeline";
+import {
+  detectHardwareEncoders,
+  detectSystemResources,
+  ENCODING_PROFILES,
+} from "../services/videoEncoder";
 
 const router = Router();
 
@@ -11,9 +16,26 @@ const StartRenderSchema = z.object({
   projectId: z.string(),
   resolution: z.enum(["1920x1080", "1080x1920", "1080x1080"]).optional(),
   fps: z.union([z.literal(24), z.literal(25), z.literal(30)]).optional(),
-  quality: z.enum(["draft", "standard", "high"]).default("standard"),
+  quality: z.enum(["fast", "balanced", "high", "draft", "standard"]).default("balanced"),
   burnSubtitles: z.boolean().default(true),
   includeMusic: z.boolean().default(true),
+  incrementalEnabled: z.boolean().default(true),
+});
+
+router.get("/capabilities", requireAuth, async (_req, res, next) => {
+  try {
+    const [encoders, resources] = await Promise.all([
+      detectHardwareEncoders(),
+      Promise.resolve(detectSystemResources()),
+    ]);
+    res.json({
+      profiles: Object.values(ENCODING_PROFILES),
+      encoders,
+      resources,
+    });
+  } catch (err) {
+    next(err);
+  }
 });
 
 router.get("/", requireAuth, async (req: AuthRequest, res, next) => {
@@ -49,21 +71,32 @@ router.post("/start", requireAuth, async (req: AuthRequest, res, next) => {
       return;
     }
 
+    // Prevent duplicate concurrent render jobs from accidental repeated clicks
+    const existing = await RenderJob.findOne({
+      ownerId: req.userId,
+      projectId: project._id,
+      status: { $in: ["queued", "preparing", "narrating", "composing", "encoding", "verifying"] },
+    }).lean();
+    if (existing) {
+      res.status(200).json({ job: existing, deduplicated: true });
+      return;
+    }
+
     const job = await RenderJob.create({
       ownerId: req.userId,
       projectId: project._id,
       status: "queued",
       progress: 0,
-      stageMessage: "Queued for rendering...",
+      stageMessage: "Queued for optimized rendering...",
       resolution: data.resolution || project.resolution,
       aspectRatio: project.aspectRatio,
       fps: data.fps || project.fps,
       quality: data.quality,
       burnSubtitles: data.burnSubtitles,
       includeMusic: data.includeMusic,
+      incrementalEnabled: data.incrementalEnabled,
     });
 
-    // Trigger asynchronous render without blocking HTTP response
     setImmediate(() => {
       executeRenderJob(job._id.toString()).catch((err) => {
         console.error("[RenderWorker]", err);
@@ -112,6 +145,7 @@ router.post("/:id/retry", requireAuth, async (req: AuthRequest, res, next) => {
       quality: prev.quality,
       burnSubtitles: prev.burnSubtitles,
       includeMusic: prev.includeMusic,
+      incrementalEnabled: prev.incrementalEnabled,
     });
     setImmediate(() => {
       executeRenderJob(job._id.toString()).catch((err) => console.error("[RenderRetry]", err));

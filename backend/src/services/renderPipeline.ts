@@ -3,17 +3,31 @@ import fs from "fs";
 import path from "path";
 import { promisify } from "util";
 import { bundle } from "@remotion/bundler";
-import { renderMedia, selectComposition } from "@remotion/renderer";
+import { openBrowser, renderMedia, selectComposition } from "@remotion/renderer";
 import { env } from "../config/env";
 import { storageDir } from "../config/storage";
 import { Export } from "../models/Export";
 import { Project } from "../models/Project";
-import { RenderJob } from "../models/RenderJob";
+import { IRenderStageTimings, RenderJob } from "../models/RenderJob";
 import { Scene } from "../models/Scene";
 import { Subtitle } from "../models/Subtitle";
 import { aiService } from "./aiServiceClient";
 import { generateAmbientMusic } from "./music";
+import {
+  computeAudioCacheKey,
+  computeSceneCacheKey,
+  getCachedSceneSegmentPath,
+  hasValidCachedScene,
+  readAudioCache,
+  runWithConcurrency,
+  writeAudioCache,
+} from "./renderCache";
 import { buildCuesFromWords, estimateWordsForText, writeSubtitleFiles } from "./subtitle";
+import {
+  detectHardwareEncoders,
+  detectSystemResources,
+  normalizeQualityProfile,
+} from "./videoEncoder";
 
 const execFileAsync = promisify(execFile);
 
@@ -24,7 +38,7 @@ export function cancelRenderJob(jobId: string): void {
   cancelledJobs.add(jobId);
 }
 
-async function getRemotionBundle(): Promise<string> {
+export async function getRemotionBundle(): Promise<string> {
   if (cachedBundleUrl && fs.existsSync(cachedBundleUrl)) {
     return cachedBundleUrl;
   }
@@ -47,15 +61,7 @@ async function getRemotionBundle(): Promise<string> {
 export async function runFfprobe(filePath: string): Promise<Record<string, unknown>> {
   const { stdout } = await execFileAsync(
     "ffprobe",
-    [
-      "-v",
-      "quiet",
-      "-print_format",
-      "json",
-      "-show_format",
-      "-show_streams",
-      filePath,
-    ],
+    ["-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", filePath],
     { timeout: 30_000 }
   );
   return JSON.parse(stdout) as Record<string, unknown>;
@@ -74,6 +80,9 @@ function getFileDurationSec(probe: Record<string, unknown>): number {
 
 export async function executeRenderJob(jobId: string): Promise<void> {
   const startedMs = Date.now();
+  const stageTimings: IRenderStageTimings = {};
+  const cacheStats = { sceneHits: 0, sceneMisses: 0, audioHits: 0, audioMisses: 0 };
+
   const job = await RenderJob.findById(jobId);
   if (!job) return;
 
@@ -85,29 +94,56 @@ export async function executeRenderJob(jobId: string): Promise<void> {
     return;
   }
 
+  let lastProgressPushMs = 0;
+  let lastProgressPct = -1;
+
   const updateJob = async (
     status: typeof job.status,
     progress: number,
     stageMessage: string,
-    extra: Record<string, unknown> = {}
+    extra: Record<string, unknown> = {},
+    force = true
   ) => {
     if (cancelledJobs.has(jobId)) {
       throw new Error("Render cancelled by user.");
     }
+    const now = Date.now();
+    if (!force && now - lastProgressPushMs < 2000 && Math.abs(progress - lastProgressPct) < 5) {
+      return;
+    }
+    lastProgressPushMs = now;
+    lastProgressPct = progress;
     await RenderJob.findByIdAndUpdate(jobId, { status, progress, stageMessage, ...extra });
   };
 
+  const workDir = path.join(storageDir("renders"), jobId);
+
   try {
+    const tPrepStart = Date.now();
     project.status = "Rendering";
     await project.save();
-    await updateJob("preparing", 5, "Validating storyboard and preparing scenes...", { startedAt: new Date() });
+
+    const profile = normalizeQualityProfile(job.quality);
+    const resources = detectSystemResources();
+    const hwEnc = await detectHardwareEncoders();
+    const useIncremental = job.incrementalEnabled !== false;
+
+    await updateJob(
+      "preparing",
+      5,
+      `Preparing scenes (${profile.label} profile · concurrency ${resources.recommendedConcurrency})...`,
+      {
+        startedAt: new Date(),
+        encoderUsed: `libx264 (${profile.x264Preset}, CRF ${profile.crf}) / concat stream-copy${hwEnc.hardwareAccelerated ? ` [HW detected: ${hwEnc.preferred}]` : ""}`,
+        concurrencyUsed: resources.recommendedConcurrency,
+      }
+    );
 
     const scenes = await Scene.find({ projectId: project._id }).sort({ order: 1 });
     if (!scenes.length) {
       throw new Error("Cannot render a project with no scenes. Generate a storyboard first.");
     }
 
-    const workDir = path.join(storageDir("renders"), jobId);
     const audioDir = path.join(storageDir("audio"), project._id.toString());
     const subDir = path.join(storageDir("subtitles"), project._id.toString());
     const exportDir = path.join(storageDir("exports"), project._id.toString());
@@ -115,66 +151,104 @@ export async function executeRenderJob(jobId: string): Promise<void> {
     fs.mkdirSync(audioDir, { recursive: true });
     fs.mkdirSync(subDir, { recursive: true });
     fs.mkdirSync(exportDir, { recursive: true });
+    stageTimings.preparingMs = Date.now() - tPrepStart;
 
-    // 1. Generate narration per scene (reuse existing audio if already synthesized for unchanged text? Always verify file exists)
-    await updateJob("narrating", 15, "Synthesizing scene narration...");
-    const sceneAudioFiles: string[] = [];
-    const timelineScenes: Array<Record<string, unknown>> = [];
-    const allWordTimestamps: Array<{ word: string; start: number; end: number }> = [];
-    let cursorSec = 0;
+    // 1. Bounded parallel TTS narration with content-hash audio cache
+    const tNarrStart = Date.now();
+    await updateJob("narrating", 12, `Synthesizing & caching narration (${scenes.length} scenes)...`);
 
-    for (let i = 0; i < scenes.length; i++) {
-      const sc = scenes[i];
+    const voiceProvider = project.voiceProvider || env.TTS_PROVIDER;
+    const voiceId = project.voiceId || "en-IN-PrabhatNeural";
+    const voiceRate = project.voiceRate || 1.0;
+    const voicePitch = project.voicePitch || 0;
+
+    let completedAudio = 0;
+    const preparedAudio = await runWithConcurrency(scenes, resources.audioConcurrency, async (sc, i) => {
       if (cancelledJobs.has(jobId)) throw new Error("Render cancelled by user.");
 
+      const text = sc.narration.trim();
       let audioPath = sc.audioPath && fs.existsSync(sc.audioPath) ? sc.audioPath : "";
       let audioDur = sc.audioDurationSec || 0;
       let sceneWords = sc.wordTimestamps || [];
 
-      if (sc.narration.trim() && (!audioPath || audioDur <= 0)) {
-        const outAudio = path.join(audioDir, `scene-${sc.order}-${Date.now()}.mp3`);
-        const ttsRes = await aiService.synthesizeSpeech({
-          text: sc.narration,
-          outputPath: outAudio,
-          provider: project.voiceProvider || env.TTS_PROVIDER,
-          voice: project.voiceId || "en-IN-PrabhatNeural",
-          rate: project.voiceRate || 1.0,
-          pitch: project.voicePitch || 0,
+      if (text) {
+        const audioKey = computeAudioCacheKey({
+          text,
+          provider: voiceProvider,
+          voice: voiceId,
+          rate: voiceRate,
+          pitch: voicePitch,
         });
-        audioPath = ttsRes.audioPath;
-        audioDur = ttsRes.duration;
-        sceneWords = ttsRes.words || [];
-        sc.audioPath = audioPath;
-        sc.audioDurationSec = audioDur;
-        sc.wordTimestamps = sceneWords;
-        project.aiUsage.ttsCalls = (project.aiUsage.ttsCalls || 0) + 1;
-        // Brief pause between consecutive TTS requests to reduce rate-limiting / 1006 drops
-        await new Promise((r) => setTimeout(r, 350));
+        const cached = readAudioCache(audioKey);
+        if (cached) {
+          audioPath = cached.audioPath;
+          audioDur = cached.duration;
+          sceneWords = cached.words;
+          cacheStats.audioHits++;
+        } else if (!audioPath || audioDur <= 0) {
+          // Gentle stagger avoids burst WebSocket drops
+          if (i > 0) await new Promise((r) => setTimeout(r, 250 * (i % resources.audioConcurrency + 1)));
+          const outAudio = path.join(audioDir, `scene-${sc.order}-${Date.now()}.mp3`);
+          const ttsRes = await aiService.synthesizeSpeech({
+            text,
+            outputPath: outAudio,
+            provider: voiceProvider,
+            voice: voiceId,
+            rate: voiceRate,
+            pitch: voicePitch,
+          });
+          const savedCache = writeAudioCache(audioKey, ttsRes.audioPath, ttsRes.duration, ttsRes.words || []);
+          audioPath = savedCache.audioPath;
+          audioDur = savedCache.duration;
+          sceneWords = savedCache.words;
+          cacheStats.audioMisses++;
+          project.aiUsage.ttsCalls = (project.aiUsage.ttsCalls || 0) + 1;
+        } else {
+          writeAudioCache(audioKey, audioPath, audioDur, sceneWords);
+          cacheStats.audioHits++;
+        }
       }
 
-      // Scene duration adapts smoothly to narration length + small breathing pad
       const paddedDur = Math.max(
         sc.trimEndSec > sc.trimStartSec ? sc.trimEndSec - sc.trimStartSec : 0,
         audioDur > 0 ? audioDur + 0.9 : sc.durationSec,
         4.0
       );
       const finalDur = Number(paddedDur.toFixed(3));
+      sc.audioPath = audioPath;
+      sc.audioDurationSec = audioDur;
+      sc.wordTimestamps = sceneWords;
       sc.durationSec = finalDur;
       await sc.save();
 
-      // Build padded per-scene WAV clip (exact finalDur) so FFmpeg concat matches Remotion frames to the millisecond!
-      const clipWav = path.join(workDir, `clip-${String(i).padStart(3, "0")}.wav`);
-      if (audioPath && fs.existsSync(audioPath)) {
+      completedAudio++;
+      await updateJob(
+        "narrating",
+        12 + Math.round((completedAudio / scenes.length) * 16),
+        `Prepared narration ${completedAudio}/${scenes.length} (${cacheStats.audioHits} cached)`,
+        {},
+        false
+      );
+
+      return { sc, i, audioPath, audioDur, sceneWords, finalDur };
+    });
+
+    // Build per-scene padded WAV clips in parallel (bounded)
+    const sceneAudioFiles = await runWithConcurrency(preparedAudio, resources.ffmpegThreads, async (item) => {
+      const clipWav = path.join(workDir, `clip-${String(item.i).padStart(3, "0")}.wav`);
+      if (item.audioPath && fs.existsSync(item.audioPath)) {
         await execFileAsync(
           "ffmpeg",
           [
             "-y",
+            "-threads",
+            "1",
             "-i",
-            audioPath,
+            item.audioPath,
             "-af",
-            `adelay=300|300,volume=${sc.volume ?? 1},apad=whole_dur=${finalDur}`,
+            `adelay=300|300,volume=${item.sc.volume ?? 1},apad=whole_dur=${item.finalDur}`,
             "-t",
-            String(finalDur),
+            String(item.finalDur),
             "-ar",
             "44100",
             "-ac",
@@ -186,58 +260,80 @@ export async function executeRenderJob(jobId: string): Promise<void> {
       } else {
         await execFileAsync(
           "ffmpeg",
-          ["-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", String(finalDur), clipWav],
+          ["-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo", "-t", String(item.finalDur), clipWav],
           { timeout: 30_000 }
         );
       }
-      sceneAudioFiles.push(clipWav);
+      return clipWav;
+    });
 
-      // Offset word timestamps by 0.3s delay + cursorSec
-      const offsetWords =
+    stageTimings.narratingMs = Date.now() - tNarrStart;
+
+    // 2. Build synchronized subtitles (global + per-scene local cues for incremental caching!)
+    const tSubStart = Date.now();
+    const timelineScenes: Array<{
+      sceneData: Record<string, unknown>;
+      localCues: Array<{ id: number; start: number; end: number; text: string; words?: Array<{ word: string; start: number; end: number }> }>;
+      durationSec: number;
+      startSec: number;
+    }> = [];
+    const allWordTimestamps: Array<{ word: string; start: number; end: number }> = [];
+    let cursorSec = 0;
+
+    for (const item of preparedAudio) {
+      const { sc, audioDur, sceneWords, finalDur } = item;
+      const localWords =
         sceneWords.length > 0
           ? sceneWords.map((w) => ({
               word: w.word,
-              start: Number((cursorSec + 0.3 + w.start).toFixed(3)),
-              end: Number((cursorSec + 0.3 + Math.max(w.end, w.start + 0.05)).toFixed(3)),
+              start: Number((0.3 + w.start).toFixed(3)),
+              end: Number((0.3 + Math.max(w.end, w.start + 0.05)).toFixed(3)),
             }))
-          : estimateWordsForText(sc.narration, cursorSec + 0.3, Math.max(1, audioDur || finalDur - 0.8));
+          : estimateWordsForText(sc.narration, 0.3, Math.max(1, audioDur || finalDur - 0.8));
 
-      allWordTimestamps.push(...offsetWords);
+      const localCues = buildCuesFromWords(localWords, 9, 58);
+      allWordTimestamps.push(
+        ...localWords.map((w) => ({
+          word: w.word,
+          start: Number((cursorSec + w.start).toFixed(3)),
+          end: Number((cursorSec + w.end).toFixed(3)),
+        }))
+      );
 
       timelineScenes.push({
-        id: sc._id.toString(),
-        order: sc.order,
-        title: sc.title,
-        subtitle: sc.subtitle,
-        layout: sc.layout,
-        bullets: sc.bullets,
-        narration: sc.narration,
-        badge: sc.badge,
-        lowerThird: sc.lowerThird,
-        logoText: sc.logoText || "GenScene",
-        transition: sc.transition,
-        animation: sc.animation,
+        sceneData: {
+          id: sc._id.toString(),
+          order: sc.order,
+          title: sc.title,
+          subtitle: sc.subtitle,
+          layout: sc.layout,
+          bullets: sc.bullets,
+          narration: sc.narration,
+          badge: sc.badge,
+          lowerThird: sc.lowerThird,
+          logoText: sc.logoText || "GenScene",
+          transition: sc.transition,
+          animation: sc.animation,
+          durationSec: finalDur,
+          startSec: Number(cursorSec.toFixed(3)),
+          accentColor: sc.accentColor || "",
+          backgroundColor: sc.backgroundColor || "",
+          textColor: sc.textColor || "",
+          chartData: sc.chartData || [],
+          processSteps: sc.processSteps || [],
+          checklistItems: sc.checklistItems || [],
+          warningText: sc.warningText || "",
+        },
+        localCues,
         durationSec: finalDur,
         startSec: Number(cursorSec.toFixed(3)),
-        accentColor: sc.accentColor || "",
-        backgroundColor: sc.backgroundColor || "",
-        textColor: sc.textColor || "",
-        chartData: sc.chartData || [],
-        processSteps: sc.processSteps || [],
-        checklistItems: sc.checklistItems || [],
-        warningText: sc.warningText || "",
       });
-
       cursorSec += finalDur;
-      const pct = 15 + Math.round(((i + 1) / scenes.length) * 20);
-      await updateJob("narrating", pct, `Prepared scene ${i + 1} of ${scenes.length} audio & timing`);
     }
 
     const totalDurationSec = Number(cursorSec.toFixed(3));
-
-    // 2. Build synchronized subtitles (SRT + VTT + DB record)
-    const cues = buildCuesFromWords(allWordTimestamps, 9, 58);
-    const { srtPath, vttPath } = writeSubtitleFiles(subDir, `export-${jobId}`, cues);
+    const globalCues = buildCuesFromWords(allWordTimestamps, 9, 58);
+    const { srtPath, vttPath } = writeSubtitleFiles(subDir, `export-${jobId}`, globalCues);
     await Subtitle.findOneAndUpdate(
       { projectId: project._id },
       {
@@ -245,15 +341,17 @@ export async function executeRenderJob(jobId: string): Promise<void> {
         projectId: project._id,
         language: project.language || "en",
         source: "tts",
-        cues,
+        cues: globalCues,
         srtPath,
         vttPath,
       },
       { upsert: true, new: true }
     );
+    stageTimings.subtitlesMs = Date.now() - tSubStart;
 
-    // 3. Concatenate narration audio clips into one seamless WAV
-    await updateJob("composing", 40, "Mixing narration and background music...");
+    // 3. Concatenate narration audio & mix cached royalty-free ambient corporate bed
+    const tAudioStart = Date.now();
+    await updateJob("composing", 32, "Mixing narration and cached ambient music...");
     const concatListPath = path.join(workDir, "audio_list.txt");
     fs.writeFileSync(
       concatListPath,
@@ -277,6 +375,8 @@ export async function executeRenderJob(jobId: string): Promise<void> {
         "ffmpeg",
         [
           "-y",
+          "-threads",
+          String(resources.ffmpegThreads),
           "-i",
           narrationWav,
           "-i",
@@ -295,85 +395,151 @@ export async function executeRenderJob(jobId: string): Promise<void> {
       );
       finalAudioWav = mixedWav;
     }
+    stageTimings.audioMixMs = Date.now() - tAudioStart;
 
-    // 4. Render visual video via Remotion!
-    await updateJob("composing", 48, "Bundling Remotion video composition...");
+    // 4. Incremental Per-Scene Remotion Rendering (SINGLE reused browser instance + JPEG frames + SHA-256 cache!)
+    const tRenderStart = Date.now();
+    await updateJob("composing", 38, "Checking scene render cache & bundling Remotion...");
     const serveUrl = await getRemotionBundle();
     const { width, height } = parseResolution(job.resolution || project.resolution);
-    const fps = job.fps || project.fps || 30;
-    const totalFrames = Math.max(fps * 2, Math.ceil(totalDurationSec * fps));
+    const fps = job.fps || project.fps || 24;
 
-    const inputProps = {
-      projectTitle: project.title,
-      themeId: project.theme || "midnight-purple",
-      width,
-      height,
-      fps,
-      durationInFrames: totalFrames,
-      scenes: timelineScenes,
-      cues: job.burnSubtitles ? cues : [],
-      subtitleStyle: project.subtitleStyle,
-      disclaimer: project.disclaimer || "",
-    };
+    const segmentPaths: string[] = [];
+    const scenesToRender: Array<{ idx: number; cacheKey: string; outPath: string; entry: (typeof timelineScenes)[number] }> = [];
 
-    const composition = await selectComposition({
-      serveUrl,
-      id: "GenSceneVideo",
-      inputProps,
-    });
+    for (let idx = 0; idx < timelineScenes.length; idx++) {
+      const entry = timelineScenes[idx];
+      const cacheKey = computeSceneCacheKey({
+        scene: entry.sceneData,
+        cues: entry.localCues as unknown as Array<Record<string, unknown>>,
+        sceneIndex: idx,
+        totalScenes: timelineScenes.length,
+        themeId: project.theme || "midnight-purple",
+        width,
+        height,
+        fps,
+        profileId: profile.id,
+        crf: profile.crf,
+        subtitleStyle: project.subtitleStyle,
+        burnSubtitles: job.burnSubtitles,
+      });
+      const cachedPath = getCachedSceneSegmentPath(cacheKey);
+      if (useIncremental && hasValidCachedScene(cacheKey)) {
+        cacheStats.sceneHits++;
+        segmentPaths.push(cachedPath);
+      } else {
+        cacheStats.sceneMisses++;
+        segmentPaths.push(cachedPath);
+        scenesToRender.push({ idx, cacheKey, outPath: cachedPath, entry });
+      }
+    }
 
-    const silentVideoPath = path.join(workDir, "video_silent.mp4");
-    const crf = job.quality === "high" ? 18 : job.quality === "draft" ? 28 : 22;
+    if (scenesToRender.length > 0) {
+      const browser = await openBrowser("chrome");
+      try {
+        for (let rIdx = 0; rIdx < scenesToRender.length; rIdx++) {
+          if (cancelledJobs.has(jobId)) throw new Error("Render cancelled by user.");
+          const item = scenesToRender[rIdx];
+          const segFrames = Math.max(fps * 2, Math.round(item.entry.durationSec * fps));
 
-    await renderMedia({
-      composition: { ...composition, width, height, fps, durationInFrames: totalFrames },
-      serveUrl,
-      codec: "h264",
-      outputLocation: silentVideoPath,
-      inputProps,
-      crf,
-      onProgress: async ({ progress }) => {
-        const mapped = 50 + Math.round(progress * 35);
-        await RenderJob.findByIdAndUpdate(jobId, {
-          status: "composing",
-          progress: Math.min(85, mapped),
-          stageMessage: `Rendering video frames (${Math.round(progress * 100)}%)...`,
-        });
-      },
-    });
+          const inputProps = {
+            projectTitle: project.title,
+            themeId: project.theme || "midnight-purple",
+            width,
+            height,
+            fps,
+            durationInFrames: segFrames,
+            scenes: [{ ...item.entry.sceneData, startSec: 0 }],
+            cues: job.burnSubtitles ? item.entry.localCues : [],
+            subtitleStyle: project.subtitleStyle,
+            disclaimer: project.disclaimer || "",
+            sceneIndexOffset: item.idx,
+            totalSceneCount: timelineScenes.length,
+          };
 
-    // 5. Mux Remotion H.264 video + AAC final audio mix via FFmpeg
-    await updateJob("encoding", 88, "Encoding final MP4 (H.264 + AAC)...");
-    const safeTitle = project.title.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_|_$/g, "").slice(0, 48) || "genscene_video";
+          const composition = await selectComposition({
+            serveUrl,
+            id: "GenSceneVideo",
+            inputProps,
+            puppeteerInstance: browser,
+          });
+
+          const tmpSeg = path.join(workDir, `seg-${String(item.idx).padStart(3, "0")}.mp4`);
+          await renderMedia({
+            composition: { ...composition, width, height, fps, durationInFrames: segFrames },
+            serveUrl,
+            codec: "h264",
+            outputLocation: tmpSeg,
+            inputProps,
+            puppeteerInstance: browser,
+            concurrency: resources.recommendedConcurrency,
+            crf: profile.crf,
+            x264Preset: profile.x264Preset,
+            imageFormat: profile.imageFormat,
+            jpegQuality: profile.imageFormat === "jpeg" ? profile.jpegQuality : undefined,
+            onProgress: ({ progress }) => {
+              const overallSceneProg = (rIdx + progress) / scenesToRender.length;
+              const mapped = 40 + Math.round(overallSceneProg * 45);
+              void updateJob(
+                "composing",
+                Math.min(85, mapped),
+                `Rendering scene ${rIdx + 1}/${scenesToRender.length} (${cacheStats.sceneHits} cached) — ${Math.round(progress * 100)}%`,
+                {},
+                false
+              );
+            },
+          });
+
+          // Move atomically into scene cache after successful render
+          fs.copyFileSync(tmpSeg, item.outPath);
+        }
+      } finally {
+        await browser.close({ silent: true });
+      }
+    }
+    stageTimings.renderingMs = Date.now() - tRenderStart;
+
+    // 5. FAST Stream-Copy Concat + Single AAC Audio Mux (eliminates the old double H.264 re-encode!!)
+    const tEncStart = Date.now();
+    await updateJob("encoding", 88, "Assembling scenes (stream-copy H.264) & muxing AAC audio...");
+    const safeTitle =
+      project.title.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_|_$/g, "").slice(0, 48) || "genscene_video";
     const finalMp4 = path.join(exportDir, `${safeTitle}-${jobId.slice(-6)}.mp4`);
+
+    const videoListPath = path.join(workDir, "video_list.txt");
+    fs.writeFileSync(
+      videoListPath,
+      segmentPaths.map((f) => `file '${f.replace(/\\/g, "/").replace(/'/g, "'\\''")}'`).join("\n"),
+      "utf-8"
+    );
 
     await execFileAsync(
       "ffmpeg",
       [
         "-y",
+        "-f",
+        "concat",
+        "-safe",
+        "0",
         "-i",
-        silentVideoPath,
+        videoListPath,
         "-i",
         finalAudioWav,
         "-c:v",
-        "libx264",
-        "-preset",
-        "medium",
-        "-pix_fmt",
-        "yuv420p",
+        "copy",
         "-movflags",
         "+faststart",
         "-c:a",
         "aac",
         "-b:a",
-        "192k",
+        profile.audioBitrate,
         "-shortest",
         finalMp4,
       ],
-      { timeout: 180_000 }
+      { timeout: 120_000 }
     );
 
-    // 6. Generate thumbnail image
+    // Extract thumbnail rapidly
     const thumbPath = path.join(exportDir, `${safeTitle}-${jobId.slice(-6)}.jpg`);
     try {
       await execFileAsync(
@@ -384,8 +550,10 @@ export async function executeRenderJob(jobId: string): Promise<void> {
     } catch {
       // thumbnail optional
     }
+    stageTimings.encodingMs = Date.now() - tEncStart;
 
-    // 7. Strict verification via FFprobe BEFORE marking completed
+    // 6. Strict FFprobe Verification BEFORE marking completed
+    const tVerifyStart = Date.now();
     await updateJob("verifying", 95, "Verifying MP4 streams with FFprobe...");
     if (!fs.existsSync(finalMp4)) throw new Error("Export MP4 file was not created.");
     const stat = fs.statSync(finalMp4);
@@ -405,8 +573,10 @@ export async function executeRenderJob(jobId: string): Promise<void> {
     if (verifiedDuration < 1) {
       throw new Error("Exported MP4 duration is invalid.");
     }
+    stageTimings.verifyingMs = Date.now() - tVerifyStart;
+    stageTimings.totalMs = Date.now() - startedMs;
 
-    const renderTimeSec = Number(((Date.now() - startedMs) / 1000).toFixed(2));
+    const renderTimeSec = Number((stageTimings.totalMs / 1000).toFixed(2));
     const ffprobeSummary = {
       videoCodec: videoStream.codec_name,
       audioCodec: audioStream.codec_name,
@@ -441,7 +611,7 @@ export async function executeRenderJob(jobId: string): Promise<void> {
     await RenderJob.findByIdAndUpdate(jobId, {
       status: "completed",
       progress: 100,
-      stageMessage: "Completed and verified with FFprobe",
+      stageMessage: `Completed in ${renderTimeSec}s (${cacheStats.sceneHits}/${scenes.length} scenes cached)`,
       outputPath: finalMp4,
       srtPath,
       vttPath,
@@ -449,6 +619,8 @@ export async function executeRenderJob(jobId: string): Promise<void> {
       durationSec: verifiedDuration,
       fileSizeBytes: stat.size,
       renderTimeSec,
+      stageTimings,
+      cacheStats,
       ffprobeSummary,
       completedAt: new Date(),
     });
@@ -459,13 +631,6 @@ export async function executeRenderJob(jobId: string): Promise<void> {
     project.thumbnailPath = exportDoc.thumbnailPath || project.thumbnailPath;
     project.lastError = "";
     await project.save();
-
-    // Clean up large temp wavs
-    try {
-      fs.rmSync(workDir, { recursive: true, force: true });
-    } catch {
-      // ignore cleanup failures
-    }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     const isCancelled = cancelledJobs.has(jobId) || msg.toLowerCase().includes("cancelled");
@@ -476,10 +641,21 @@ export async function executeRenderJob(jobId: string): Promise<void> {
       stageMessage: isCancelled ? "Render cancelled" : "Render failed",
       errorMessage: msg,
       cancelled: isCancelled,
+      stageTimings,
+      cacheStats,
       completedAt: new Date(),
     });
     project.status = isCancelled ? "Script Ready" : "Failed";
     project.lastError = msg;
     await project.save();
+  } finally {
+    // Always clean temporary per-job directory (preserves reusable scene-cache!)
+    try {
+      if (fs.existsSync(workDir)) {
+        fs.rmSync(workDir, { recursive: true, force: true });
+      }
+    } catch {
+      // ignore cleanup failures
+    }
   }
 }
