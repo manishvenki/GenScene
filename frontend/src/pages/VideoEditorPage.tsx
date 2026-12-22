@@ -277,6 +277,16 @@ export const VideoEditorPage: React.FC = () => {
     setProject(updated);
   };
 
+  const updateAspectRatio = async (aspectRatio: "16:9" | "9:16" | "1:1") => {
+    if (!project) return;
+    const resolution = aspectRatio === "9:16" ? "1080x1920" : aspectRatio === "1:1" ? "1080x1080" : "1920x1080";
+    const { project: updated } = await apiFetch<{ project: Project }>(`/api/projects/${project._id}`, {
+      method: "PUT",
+      body: JSON.stringify({ aspectRatio, resolution }),
+    });
+    setProject(updated);
+  };
+
   // Determine scene under playhead for live scrubbing
   let sceneAtPlayhead = selectedScene;
   if (playing && scenes.length) {
@@ -307,9 +317,21 @@ export const VideoEditorPage: React.FC = () => {
           </select>
           {project && <StatusBadge status={project.status} />}
           {project && (
-            <select value={project.theme} onChange={(e) => updateTheme(e.target.value)} className="gs-input text-xs py-1.5">
-              {SLIDE_THEMES.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select>
+            <>
+              <select value={project.theme} onChange={(e) => updateTheme(e.target.value)} className="gs-input text-xs py-1.5">
+                {SLIDE_THEMES.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </select>
+              <select
+                value={project.aspectRatio}
+                onChange={(e) => updateAspectRatio(e.target.value as "16:9" | "9:16" | "1:1")}
+                className="gs-input text-xs py-1.5"
+                title="Video frame aspect ratio"
+              >
+                <option value="16:9">16:9 (1080p)</option>
+                <option value="9:16">9:16 (Reel)</option>
+                <option value="1:1">1:1 (Square)</option>
+              </select>
+            </>
           )}
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -410,12 +432,16 @@ export const VideoEditorPage: React.FC = () => {
         </div>
 
         {/* CENTER: Preview */}
-        <div className="lg:col-span-6 gs-panel p-4 flex flex-col justify-between gap-3">
-          <SlidePreview
-            scene={sceneAtPlayhead}
-            themeId={project?.theme}
-            aspectRatio={project?.aspectRatio}
-          />
+        <div className="lg:col-span-6 gs-panel p-4 flex flex-col justify-between gap-3 min-w-0">
+          <div className="flex-1 flex items-center justify-center min-h-[260px]">
+            <SlidePreview
+              scene={sceneAtPlayhead}
+              themeId={project?.theme}
+              aspectRatio={project?.aspectRatio}
+              sceneIndex={sceneAtPlayhead ? scenes.findIndex((s) => s._id === sceneAtPlayhead._id) : undefined}
+              totalScenes={scenes.length}
+            />
+          </div>
           <div className="flex items-center gap-3">
             <Button variant="secondary" size="sm" onClick={() => setPlaying((p) => !p)} disabled={!scenes.length}>
               {playing ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4" />}
@@ -459,7 +485,7 @@ export const VideoEditorPage: React.FC = () => {
                   className="gs-input w-full text-xs"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-[1.45fr_0.85fr] gap-2">
                 <div>
                   <label className="text-[11px] text-[#969CB3] block mb-1">Layout</label>
                   <select
@@ -467,7 +493,7 @@ export const VideoEditorPage: React.FC = () => {
                     onChange={(e) => updateLocalScene(selectedScene._id, { layout: e.target.value })}
                     className="gs-input w-full text-xs"
                   >
-                    {["cover", "agenda", "title-bullets", "split", "cards", "process-flow", "chart", "sop-step", "warning", "checklist", "closing"].map((l) => (
+                    {["cover", "agenda", "title-bullets", "split", "cards", "product-showcase", "process-flow", "chart", "sop-step", "warning", "checklist", "quote", "closing"].map((l) => (
                       <option key={l} value={l}>{l}</option>
                     ))}
                   </select>

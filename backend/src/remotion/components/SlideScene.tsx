@@ -66,6 +66,21 @@ interface SlideSceneProps {
   disclaimer?: string;
 }
 
+const calcAdaptiveTitleSize = (text: string, base: number, min: number): number => {
+  const len = (text || "").trim().length;
+  if (len > 82) return Math.max(min, Math.round(base * 0.72));
+  if (len > 62) return Math.max(min, Math.round(base * 0.8));
+  if (len > 44) return Math.max(min, Math.round(base * 0.88));
+  return base;
+};
+
+const clampStyle = (lines: number): React.CSSProperties => ({
+  display: "-webkit-box",
+  WebkitLineClamp: lines,
+  WebkitBoxOrient: "vertical",
+  overflow: "hidden",
+});
+
 export const SlideScene: React.FC<SlideSceneProps> = ({ scene, theme, sceneIndex, totalScenes, disclaimer }) => {
   const frame = useCurrentFrame();
   const { fps, width, height, durationInFrames } = useVideoConfig();
@@ -104,13 +119,19 @@ export const SlideScene: React.FC<SlideSceneProps> = ({ scene, theme, sceneIndex
   const driftX = Math.sin(frame / (fps * 3.5)) * 45;
   const driftY = Math.cos(frame / (fps * 4.2)) * 32;
 
-  const padX = isPortrait ? 64 : isSquare ? 72 : 108;
-  const padTop = isPortrait ? 110 : 76;
-  const padBottom = isPortrait ? 220 : 148;
+  const hasLowerThird = Boolean(scene.lowerThird && scene.lowerThird.trim());
+  const padX = Math.round((isPortrait ? 64 : isSquare ? 68 : 104) * scaleFactor);
+  const padTop = Math.round((isPortrait ? 108 : isSquare ? 82 : 88) * scaleFactor);
+  const padBottom = Math.round(
+    (isPortrait ? (hasLowerThird ? 260 : 220) : isSquare ? (hasLowerThird ? 186 : 152) : hasLowerThird ? 184 : 150) *
+      scaleFactor
+  );
 
-  const titleSize = Math.round((scene.layout === "cover" || scene.layout === "closing" ? 68 : 48) * scaleFactor);
-  const subtitleSize = Math.round((scene.layout === "cover" ? 28 : 22) * scaleFactor);
-  const bodySize = Math.round(23 * scaleFactor);
+  const isHero = scene.layout === "cover" || scene.layout === "closing";
+  const baseTitleSize = Math.round((isHero ? (isSquare ? 56 : 66) : isSquare ? 40 : 48) * scaleFactor);
+  const titleSize = calcAdaptiveTitleSize(scene.title, baseTitleSize, Math.round((isHero ? 38 : 30) * scaleFactor));
+  const subtitleSize = Math.round((isHero ? (isSquare ? 24 : 27) : isSquare ? 19 : 22) * scaleFactor);
+  const bodySize = Math.round((isSquare ? 19 : 22) * scaleFactor);
 
   const renderContent = () => {
     switch (scene.layout) {
@@ -125,9 +146,32 @@ export const SlideScene: React.FC<SlideSceneProps> = ({ scene, theme, sceneIndex
               justifyContent: "center",
               textAlign: "center",
               height: "100%",
-              padding: `0 ${Math.round(padX * 0.6)}px`,
+              minHeight: 0,
+              overflow: "hidden",
+              padding: `0 ${Math.round(padX * 0.4)}px`,
             }}
           >
+            {scene.imageUrl && (
+              <div
+                style={{
+                  width: (isPortrait ? 340 : 280) * scaleFactor,
+                  height: (isPortrait ? 240 : 180) * scaleFactor,
+                  borderRadius: 20 * scaleFactor,
+                  overflow: "hidden",
+                  background: "rgba(255,255,255,0.06)",
+                  border: `1px solid ${theme.surfaceBorder}`,
+                  padding: 12 * scaleFactor,
+                  marginBottom: 24 * scaleFactor,
+                  flexShrink: 0,
+                  opacity: enterProgress,
+                }}
+              >
+                <Img
+                  src={scene.imageUrl}
+                  style={{ width: "100%", height: "100%", objectFit: "contain", display: "block", borderRadius: 12 * scaleFactor }}
+                />
+              </div>
+            )}
             {scene.badge && (
               <div
                 style={{
@@ -448,59 +492,99 @@ export const SlideScene: React.FC<SlideSceneProps> = ({ scene, theme, sceneIndex
         const pm = scene.productMeta || {};
         const currencySym = pm.currency === "INR" ? "₹" : pm.currency === "USD" ? "$" : pm.currency === "EUR" ? "€" : pm.currency === "GBP" ? "£" : (pm.currency ? `${pm.currency} ` : "");
         const hasPrice = pm.currentPrice !== undefined && pm.currentPrice !== null;
+        const stacked = isPortrait || isSquare;
+        const pTitleSize = calcAdaptiveTitleSize(
+          scene.title,
+          Math.round((isSquare ? 36 : 44) * scaleFactor),
+          Math.round((isSquare ? 26 : 30) * scaleFactor)
+        );
         return (
           <div
             style={{
-              display: "grid",
-              gridTemplateColumns: isPortrait ? "1fr" : "0.95fr 1.05fr",
-              gap: 44 * scaleFactor,
+              display: "flex",
+              flexDirection: stacked ? "column" : "row",
+              gap: (stacked ? (isSquare ? 28 : 40) : 52) * scaleFactor,
               alignItems: "center",
+              justifyContent: "center",
+              width: "100%",
               height: "100%",
+              minHeight: 0,
+              minWidth: 0,
+              overflow: "hidden",
             }}
           >
             <div
               style={{
+                flex: stacked ? `0 0 ${isPortrait ? "48%" : "47%"}` : "0 0 46%",
+                width: stacked ? "100%" : undefined,
+                height: stacked ? undefined : "100%",
+                maxHeight: stacked ? (isPortrait ? "48%" : "47%") : "100%",
+                minHeight: 0,
+                minWidth: 0,
                 background: "#ffffff",
                 borderRadius: 24 * scaleFactor,
-                padding: 24 * scaleFactor,
+                padding: (isSquare ? 20 : 28) * scaleFactor,
                 display: "flex",
                 alignItems: "center",
                 justifyContent: "center",
-                minHeight: isPortrait ? 320 * scaleFactor : 460 * scaleFactor,
-                maxHeight: 540 * scaleFactor,
                 overflow: "hidden",
                 boxShadow: `0 24px 64px rgba(0,0,0,0.42)`,
                 transform: `scale(${interpolate(enterProgress, [0, 1], [0.94, 1])})`,
                 opacity: enterProgress,
+                boxSizing: "border-box",
               }}
             >
               {scene.imageUrl ? (
                 <Img
                   src={scene.imageUrl}
                   style={{
-                    maxWidth: "100%",
-                    maxHeight: isPortrait ? 280 * scaleFactor : 440 * scaleFactor,
+                    width: "100%",
+                    height: "100%",
                     objectFit: "contain",
+                    objectPosition: "center",
                     borderRadius: 12 * scaleFactor,
+                    display: "block",
                   }}
                 />
               ) : (
-                <div style={{ color: "#475569", fontSize: 22 * scaleFactor, fontWeight: 600 }}>
+                <div style={{ color: "#475569", fontSize: 22 * scaleFactor, fontWeight: 600, textAlign: "center" }}>
                   {scene.title}
                 </div>
               )}
             </div>
 
-            <div style={{ display: "flex", flexDirection: "column", gap: 20 * scaleFactor }}>
-              <SlideHeader scene={scene} theme={theme} primary={primary} textCol={textCol} titleSize={Math.round(44 * scaleFactor)} subtitleSize={subtitleSize} scaleFactor={scaleFactor} />
+            <div
+              style={{
+                flex: "1 1 0%",
+                minWidth: 0,
+                minHeight: 0,
+                maxHeight: "100%",
+                width: stacked ? "100%" : undefined,
+                display: "flex",
+                flexDirection: "column",
+                justifyContent: "center",
+                gap: (isSquare ? 14 : 20) * scaleFactor,
+                overflow: "hidden",
+              }}
+            >
+              <SlideHeader
+                scene={scene}
+                theme={theme}
+                primary={primary}
+                textCol={textCol}
+                titleSize={pTitleSize}
+                subtitleSize={subtitleSize}
+                scaleFactor={scaleFactor}
+                titleMaxLines={isSquare ? 2 : 3}
+              />
 
               {hasPrice && (
                 <div style={{ display: "flex", alignItems: "baseline", gap: 16 * scaleFactor, flexWrap: "wrap" }}>
-                  <span style={{ fontSize: 52 * scaleFactor, fontWeight: 800, color: theme.accent }}>
+                  <span style={{ fontSize: (isSquare ? 42 : 52) * scaleFactor, fontWeight: 800, color: theme.accent, lineHeight: 1.05 }}>
                     {currencySym}{Number(pm.currentPrice).toLocaleString("en-IN")}
                   </span>
                   {pm.originalPrice && pm.originalPrice > Number(pm.currentPrice) && (
-                    <span style={{ fontSize: 26 * scaleFactor, color: theme.muted, textDecoration: "line-through" }}>
+                    <span style={{ fontSize: (isSquare ? 22 : 26) * scaleFactor, color: theme.muted, textDecoration: "line-through" }}>
                       {currencySym}{Number(pm.originalPrice).toLocaleString("en-IN")}
                     </span>
                   )}
@@ -512,7 +596,7 @@ export const SlideScene: React.FC<SlideSceneProps> = ({ scene, theme, sceneIndex
                         background: "rgba(16,185,129,0.18)",
                         border: "1px solid rgba(16,185,129,0.5)",
                         color: "#34D399",
-                        fontSize: 18 * scaleFactor,
+                        fontSize: (isSquare ? 15 : 18) * scaleFactor,
                         fontWeight: 700,
                       }}
                     >
@@ -523,18 +607,18 @@ export const SlideScene: React.FC<SlideSceneProps> = ({ scene, theme, sceneIndex
               )}
 
               {pm.availability && (
-                <div style={{ fontSize: 17 * scaleFactor, color: pm.availability === "InStock" ? "#34D399" : "#FBBF24", fontWeight: 600 }}>
+                <div style={{ fontSize: (isSquare ? 16 : 18) * scaleFactor, color: pm.availability === "InStock" ? "#34D399" : "#FBBF24", fontWeight: 600 }}>
                   ● {pm.availability === "InStock" ? "In Stock" : pm.availability}
                   {pm.sku ? `  ·  SKU: ${pm.sku}` : ""}
                 </div>
               )}
 
               {scene.bullets?.length > 0 && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 12 * scaleFactor }}>
-                  {scene.bullets.slice(0, 4).map((b, idx) => (
-                    <div key={idx} style={{ display: "flex", alignItems: "flex-start", gap: 12 * scaleFactor }}>
-                      <div style={{ width: 9 * scaleFactor, height: 9 * scaleFactor, borderRadius: 999, marginTop: 9 * scaleFactor, background: primary, flexShrink: 0 }} />
-                      <span style={{ fontSize: 21 * scaleFactor, color: textCol, lineHeight: 1.4 }}>{b}</span>
+                <div style={{ display: "flex", flexDirection: "column", gap: (isSquare ? 8 : 12) * scaleFactor, minHeight: 0, overflow: "hidden" }}>
+                  {scene.bullets.slice(0, isSquare ? 3 : 4).map((b, idx) => (
+                    <div key={idx} style={{ display: "flex", alignItems: "flex-start", gap: 12 * scaleFactor, minWidth: 0 }}>
+                      <div style={{ width: 9 * scaleFactor, height: 9 * scaleFactor, borderRadius: 999, marginTop: 10 * scaleFactor, background: primary, flexShrink: 0 }} />
+                      <span style={{ fontSize: (isSquare ? 18 : 21) * scaleFactor, color: textCol, lineHeight: 1.38, ...clampStyle(2) }}>{b}</span>
                     </div>
                   ))}
                 </div>
@@ -571,19 +655,47 @@ export const SlideScene: React.FC<SlideSceneProps> = ({ scene, theme, sceneIndex
 
       default: {
         // title-bullets / split / quote
+        const hasImg = Boolean(scene.imageUrl);
+        const showRightPanel = (!isPortrait && !isSquare && scene.layout === "split") || (hasImg && !isPortrait && !isSquare);
+        const stackedImage = hasImg && (isPortrait || isSquare);
         return (
           <div
             style={{
-              display: "grid",
-              gridTemplateColumns: isPortrait || scene.layout !== "split" ? "1fr" : "1.1fr 0.9fr",
+              display: "flex",
+              flexDirection: stackedImage ? "column" : "row",
               gap: 44 * scaleFactor,
               alignItems: "center",
+              justifyContent: "center",
               height: "100%",
+              minHeight: 0,
+              overflow: "hidden",
             }}
           >
-            <div style={{ display: "flex", flexDirection: "column", gap: 28 * scaleFactor }}>
+            {stackedImage && (
+              <div
+                style={{
+                  flex: "0 0 42%",
+                  width: "100%",
+                  minHeight: 0,
+                  borderRadius: 20 * scaleFactor,
+                  background: "rgba(255,255,255,0.06)",
+                  border: `1px solid ${theme.surfaceBorder}`,
+                  padding: 16 * scaleFactor,
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  overflow: "hidden",
+                }}
+              >
+                <Img
+                  src={scene.imageUrl!}
+                  style={{ width: "100%", height: "100%", objectFit: "contain", display: "block", borderRadius: 12 * scaleFactor }}
+                />
+              </div>
+            )}
+            <div style={{ flex: "1 1 0%", minWidth: 0, minHeight: 0, maxHeight: "100%", display: "flex", flexDirection: "column", justifyContent: "center", gap: 26 * scaleFactor, overflow: "hidden" }}>
               <SlideHeader scene={scene} theme={theme} primary={primary} textCol={textCol} titleSize={titleSize} subtitleSize={subtitleSize} scaleFactor={scaleFactor} />
-              <div style={{ display: "flex", flexDirection: "column", gap: 18 * scaleFactor }}>
+              <div style={{ display: "flex", flexDirection: "column", gap: 16 * scaleFactor, minHeight: 0, overflow: "hidden" }}>
                 {scene.bullets.slice(0, 6).map((b, idx) => {
                   const p = spring({ frame: Math.max(0, frame - idx * 6), fps, config: { damping: 18 } });
                   return (
@@ -595,6 +707,7 @@ export const SlideScene: React.FC<SlideSceneProps> = ({ scene, theme, sceneIndex
                         gap: 16 * scaleFactor,
                         opacity: p,
                         transform: `translateY(${interpolate(p, [0, 1], [18, 0])}px)`,
+                        minWidth: 0,
                       }}
                     >
                       <div
@@ -607,52 +720,79 @@ export const SlideScene: React.FC<SlideSceneProps> = ({ scene, theme, sceneIndex
                           flexShrink: 0,
                         }}
                       />
-                      <div style={{ fontSize: bodySize, color: textCol, lineHeight: 1.45, fontWeight: 500 }}>{b}</div>
+                      <div style={{ fontSize: bodySize, color: textCol, lineHeight: 1.42, fontWeight: 500, ...clampStyle(2) }}>{b}</div>
                     </div>
                   );
                 })}
               </div>
             </div>
-            {!isPortrait && scene.layout === "split" && (
-              <div
-                style={{
-                  background: theme.surface,
-                  border: `1px solid ${theme.surfaceBorder}`,
-                  borderRadius: 24 * scaleFactor,
-                  padding: `${38 * scaleFactor}px`,
-                  display: "flex",
-                  flexDirection: "column",
-                  justifyContent: "center",
-                  alignItems: "center",
-                  textAlign: "center",
-                  minHeight: 340 * scaleFactor,
-                  boxShadow: `0 20px 60px ${primary}22`,
-                }}
-              >
+            {showRightPanel && (
+              hasImg ? (
                 <div
                   style={{
-                    width: 86 * scaleFactor,
-                    height: 86 * scaleFactor,
-                    borderRadius: 22 * scaleFactor,
-                    background: `linear-gradient(135deg, ${primary}, ${theme.secondary})`,
+                    flex: "0 0 42%",
+                    height: "100%",
+                    maxHeight: "100%",
+                    minHeight: 0,
+                    minWidth: 0,
+                    background: "#ffffff",
+                    borderRadius: 24 * scaleFactor,
+                    padding: 24 * scaleFactor,
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
-                    fontSize: 38 * scaleFactor,
-                    fontWeight: 800,
-                    color: "#fff",
-                    marginBottom: 22 * scaleFactor,
+                    overflow: "hidden",
+                    boxShadow: `0 20px 60px rgba(0,0,0,0.36)`,
+                    boxSizing: "border-box",
                   }}
                 >
-                  {String(sceneIndex + 1).padStart(2, "0")}
+                  <Img
+                    src={scene.imageUrl!}
+                    style={{ width: "100%", height: "100%", objectFit: "contain", display: "block", borderRadius: 12 * scaleFactor }}
+                  />
                 </div>
-                <div style={{ fontSize: 22 * scaleFactor, color: theme.accent, fontWeight: 700, marginBottom: 10 * scaleFactor }}>
-                  {scene.badge || "Key Focus"}
+              ) : (
+                <div
+                  style={{
+                    flex: "0 0 40%",
+                    background: theme.surface,
+                    border: `1px solid ${theme.surfaceBorder}`,
+                    borderRadius: 24 * scaleFactor,
+                    padding: `${38 * scaleFactor}px`,
+                    display: "flex",
+                    flexDirection: "column",
+                    justifyContent: "center",
+                    alignItems: "center",
+                    textAlign: "center",
+                    minHeight: 340 * scaleFactor,
+                    boxShadow: `0 20px 60px ${primary}22`,
+                  }}
+                >
+                  <div
+                    style={{
+                      width: 86 * scaleFactor,
+                      height: 86 * scaleFactor,
+                      borderRadius: 22 * scaleFactor,
+                      background: `linear-gradient(135deg, ${primary}, ${theme.secondary})`,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      fontSize: 38 * scaleFactor,
+                      fontWeight: 800,
+                      color: "#fff",
+                      marginBottom: 22 * scaleFactor,
+                    }}
+                  >
+                    {String(sceneIndex + 1).padStart(2, "0")}
+                  </div>
+                  <div style={{ fontSize: 22 * scaleFactor, color: theme.accent, fontWeight: 700, marginBottom: 10 * scaleFactor }}>
+                    {scene.badge || "Key Focus"}
+                  </div>
+                  <div style={{ fontSize: 18 * scaleFactor, color: theme.muted, lineHeight: 1.5, ...clampStyle(4) }}>
+                    {scene.subtitle || scene.title}
+                  </div>
                 </div>
-                <div style={{ fontSize: 18 * scaleFactor, color: theme.muted, lineHeight: 1.5 }}>
-                  {scene.subtitle || scene.title}
-                </div>
-              </div>
+              )
             )}
           </div>
         );
@@ -746,6 +886,10 @@ export const SlideScene: React.FC<SlideSceneProps> = ({ scene, theme, sceneIndex
           height: "100%",
           padding: `${padTop}px ${padX}px ${padBottom}px ${padX}px`,
           boxSizing: "border-box",
+          display: "flex",
+          flexDirection: "column",
+          minHeight: 0,
+          overflow: "hidden",
           transform: containerTransform,
         }}
       >
@@ -753,18 +897,22 @@ export const SlideScene: React.FC<SlideSceneProps> = ({ scene, theme, sceneIndex
       </div>
 
       {/* Lower third */}
-      {scene.lowerThird && (
+      {hasLowerThird && (
         <div
           style={{
             position: "absolute",
             left: padX,
-            bottom: 124 * scaleFactor,
+            bottom: (isPortrait ? 190 : 122) * scaleFactor,
+            maxWidth: "70%",
             padding: `${8 * scaleFactor}px ${18 * scaleFactor}px`,
             borderLeft: `4px solid ${primary}`,
-            background: "rgba(9,11,22,0.72)",
+            background: "rgba(9,11,22,0.78)",
             borderRadius: 6 * scaleFactor,
             fontSize: 15 * scaleFactor,
             color: "#F7F7FC",
+            whiteSpace: "nowrap",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
             zIndex: 6,
           }}
         >
@@ -824,8 +972,9 @@ const SlideHeader: React.FC<{
   titleSize: number;
   subtitleSize: number;
   scaleFactor: number;
-}> = ({ scene, theme, primary, textCol, titleSize, subtitleSize, scaleFactor }) => (
-  <div>
+  titleMaxLines?: number;
+}> = ({ scene, theme, primary, textCol, titleSize, subtitleSize, scaleFactor, titleMaxLines = 3 }) => (
+  <div style={{ minWidth: 0 }}>
     {scene.badge && (
       <div
         style={{
@@ -845,11 +994,11 @@ const SlideHeader: React.FC<{
         {scene.badge}
       </div>
     )}
-    <h2 style={{ fontSize: titleSize, fontWeight: 800, color: textCol, margin: 0, lineHeight: 1.15 }}>
+    <h2 style={{ fontSize: titleSize, fontWeight: 800, color: textCol, margin: 0, lineHeight: 1.15, wordBreak: "break-word", ...clampStyle(titleMaxLines) }}>
       {scene.title}
     </h2>
     {scene.subtitle && (
-      <p style={{ fontSize: subtitleSize, color: theme.muted, margin: `${10 * scaleFactor}px 0 0 0`, lineHeight: 1.4 }}>
+      <p style={{ fontSize: subtitleSize, color: theme.muted, margin: `${10 * scaleFactor}px 0 0 0`, lineHeight: 1.38, ...clampStyle(2) }}>
         {scene.subtitle}
       </p>
     )}
