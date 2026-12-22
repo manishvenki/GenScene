@@ -1,6 +1,6 @@
-import json, subprocess, time, urllib.request
+import json, os, subprocess, time, urllib.request
 
-API = "http://127.0.0.1:4000"
+API = os.getenv("GENSCENE_API_URL", "http://127.0.0.1:5055")
 job_id = "6b29189f2a14e42e796f5968"
 
 

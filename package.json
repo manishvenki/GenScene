@@ -4,10 +4,10 @@
   "private": true,
   "description": "GenScene — From information to imagination. AI-powered professional video creation and editing platform.",
   "scripts": {
-    "dev": "concurrently -n api,ai,web -c magenta,cyan,blue \"npm --prefix backend run dev\" \"python -m uvicorn main:app --app-dir ai-service --host 0.0.0.0 --port 8000 --reload\" \"npm --prefix frontend run dev\"",
+    "dev": "concurrently -n api,ai,web -c magenta,cyan,blue \"npm --prefix backend run dev\" \"python -m uvicorn main:app --app-dir ai-service --host 0.0.0.0 --port 8055 --reload\" \"npm --prefix frontend run dev\"",
     "dev:backend": "npm --prefix backend run dev",
     "dev:frontend": "npm --prefix frontend run dev",
-    "dev:ai": "python -m uvicorn main:app --app-dir ai-service --host 0.0.0.0 --port 8000 --reload",
+    "dev:ai": "python -m uvicorn main:app --app-dir ai-service --host 0.0.0.0 --port 8055 --reload",
     "build": "npm --prefix backend run build && npm --prefix frontend run build",
     "build:backend": "npm --prefix backend run build",
     "build:frontend": "npm --prefix frontend run build",

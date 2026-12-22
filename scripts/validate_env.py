@@ -14,7 +14,9 @@ ENV_FILE = ROOT / ".env"
 REQUIRED_KEYS = [
     "MONGODB_URI",
     "JWT_SECRET",
-    "API_PORT",
+    "BACKEND_PORT",
+    "FRONTEND_PORT",
+    "AI_SERVICE_PORT",
     "AI_SERVICE_URL",
     "FRONTEND_URL",
 ]

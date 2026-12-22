@@ -67,8 +67,19 @@ async function start() {
   ensureStorageDirs();
   await connectDB();
   console.log(`[GenScene API] MongoDB connected: ${getDbStatus().dbName}`);
-  app.listen(env.API_PORT, () => {
+  const server = app.listen(env.API_PORT, () => {
     console.log(`[GenScene API] Listening on http://localhost:${env.API_PORT}`);
+    console.log(`[GenScene API] Allowed CORS origin: ${env.FRONTEND_URL}`);
+    console.log(`[GenScene API] AI Service URL: ${env.AI_SERVICE_URL}`);
+  });
+  server.on("error", (err: NodeJS.ErrnoException) => {
+    if (err.code === "EADDRINUSE") {
+      console.error(
+        `[GenScene API] Port ${env.API_PORT} is already in use. Stop the process using port ${env.API_PORT} or update BACKEND_PORT in .env.`
+      );
+      process.exit(1);
+    }
+    throw err;
   });
 }
 

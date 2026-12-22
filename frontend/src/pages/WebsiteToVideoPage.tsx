@@ -1,240 +1,630 @@
 import React, { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Globe, ShieldCheck, AlertTriangle, Sparkles } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ExternalLink,
+  Film,
+  Globe,
+  Loader2,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  StopCircle,
+  XCircle,
+} from "lucide-react";
 import { apiFetch } from "../lib/api";
-import { AlertBox, Button, Card, PageHeader } from "../components/ui";
+import { SLIDE_THEMES } from "../lib/utils";
+import { RenderJob } from "../types";
+import { AlertBox, Button, Card, StatusBadge } from "../components/ui";
 import { useErrorModal } from "../context/ErrorContext";
 
-interface ScanResult {
+interface WebsiteOverview {
+  introduction?: string;
+  background?: string;
+  industryOverview?: string;
+  missionVision?: string;
+  productsAndServices?: string;
+  targetCustomers?: string;
+  businessOperations?: string;
+  technologyCapabilities?: string;
+  valuePropositions?: string;
+  summary?: string;
+}
+
+interface WebsiteScanRecord {
   _id: string;
   url: string;
   domain: string;
+  projectId?: string;
+  renderJobId?: string;
   robotsAllowed: boolean;
   robotsNote: string;
+  crawlDelayMs?: number;
+  jsRenderedHint?: boolean;
   pagesScanned: number;
   pagesExtracted: number;
+  pagesFailed?: number;
+  duplicateBlocksRemoved?: number;
+  tablesExtracted?: number;
+  images?: Array<{ url: string; alt: string; pageUrl: string }>;
+  contactInfo?: { emails: string[]; phones: string[] };
   companyName?: string;
+  industry?: string;
+  tagline?: string;
   companySummary?: string;
   services: string[];
+  products?: string[];
+  audience?: string[];
   keyFindings: string[];
   missingInfoWarnings: string[];
-  pages: Array<{ url: string; title: string; wordCount: number; status: string; error?: string }>;
+  conflictingInfo?: string[];
+  structuredProfile?: Record<string, unknown>;
+  overview?: WebsiteOverview;
+  sourceReferences?: Array<{ field: string; sourceUrl: string; title: string }>;
+  providerUsed?: string;
+  pages: Array<{ url: string; title: string; wordCount: number; status: string; error?: string; tablesCount?: number }>;
+  stage: string;
+  stageIndex: number;
+  stageMessage: string;
+  progress: number;
+  status: "queued" | "scanning" | "completed" | "failed" | "cancelled";
+  errorMessage?: string;
+  createdAt?: string;
+}
+
+const WORKFLOW_STAGES = [
+  "Validating website",
+  "Discovering pages",
+  "Crawling content",
+  "Extracting information",
+  "Understanding company",
+  "Generating overview",
+  "Preparing storyboard",
+  "Generating narration",
+  "Creating subtitles",
+  "Rendering video",
+  "Preparing download",
+];
+
+const OVERVIEW_FIELDS: Array<{ key: keyof WebsiteOverview; label: string; rows?: number }> = [
+  { key: "introduction", label: "Company Introduction", rows: 2 },
+  { key: "background", label: "Company Background", rows: 2 },
+  { key: "industryOverview", label: "Industry Overview", rows: 2 },
+  { key: "missionVision", label: "Mission & Vision", rows: 2 },
+  { key: "productsAndServices", label: "Products & Services", rows: 3 },
+  { key: "targetCustomers", label: "Target Customers", rows: 2 },
+  { key: "businessOperations", label: "Business Operations", rows: 2 },
+  { key: "technologyCapabilities", label: "Technology & Capabilities", rows: 2 },
+  { key: "valuePropositions", label: "Unique Value Propositions", rows: 2 },
+  { key: "summary", label: "Executive Summary", rows: 3 },
+];
+
+function computeActiveStageIndex(scan: WebsiteScanRecord | null, renderJob: RenderJob | null): number {
+  if (!scan) return 0;
+  if (renderJob) {
+    if (renderJob.status === "completed") return 11;
+    if (renderJob.status === "verifying" || renderJob.status === "encoding") return 11;
+    if (renderJob.status === "composing") return 10;
+    if (renderJob.status === "narrating") return renderJob.progress >= 30 ? 9 : 8;
+    if (renderJob.status === "preparing" || renderJob.status === "queued") return 8;
+  }
+  return scan.stageIndex || 1;
 }
 
 export const WebsiteToVideoPage: React.FC = () => {
   const navigate = useNavigate();
   const { showError } = useErrorModal();
+
   const [url, setUrl] = useState("");
-  const [maxPages, setMaxPages] = useState(5);
-  const [maxDepth, setMaxDepth] = useState(1);
-  const [scanning, setScanning] = useState(false);
-  const [generating, setGenerating] = useState(false);
-  const [error, setError] = useState("");
-  const [scan, setScan] = useState<ScanResult | null>(null);
-  const [editedSummary, setEditedSummary] = useState("");
-  const [history, setHistory] = useState<ScanResult[]>([]);
+  const [maxPages, setMaxPages] = useState(6);
+  const [maxDepth, setMaxDepth] = useState(2);
+  const [targetDurationSec, setTargetDurationSec] = useState(90);
+  const [aspectRatio, setAspectRatio] = useState<"16:9" | "9:16" | "1:1">("16:9");
+  const [theme, setTheme] = useState("midnight-purple");
+  const [voiceId, setVoiceId] = useState("en-IN-PrabhatNeural");
+  const [autoRender, setAutoRender] = useState(false);
 
-  useEffect(() => {
-    apiFetch<{ scans: ScanResult[] }>("/api/websites")
-      .then((d) => setHistory(d.scans || []))
-      .catch(() => {});
-  }, []);
+  const [submitting, setSubmitting] = useState(false);
+  const [generatingVideo, setGeneratingVideo] = useState(false);
+  const [savingOverview, setSavingOverview] = useState(false);
+  const [savedNotice, setSavedNotice] = useState("");
 
-  const handleScan = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError("");
-    setScanning(true);
+  const [scan, setScan] = useState<WebsiteScanRecord | null>(null);
+  const [renderJob, setRenderJob] = useState<RenderJob | null>(null);
+  const [editedOverview, setEditedOverview] = useState<WebsiteOverview>({});
+  const [history, setHistory] = useState<WebsiteScanRecord[]>([]);
+
+  const loadHistory = async () => {
     try {
-      const data = await apiFetch<{ scan: ScanResult }>("/api/websites/scan", {
-        method: "POST",
-        body: JSON.stringify({ url, maxPages, maxDepth, summarizeWithAi: true }),
-      });
-      setScan(data.scan);
-      setEditedSummary(data.scan.companySummary || "");
-      setHistory((prev) => [data.scan, ...prev]);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Scan failed");
-    } finally {
-      setScanning(false);
+      const d = await apiFetch<{ scans: WebsiteScanRecord[] }>("/api/websites");
+      setHistory(d.scans || []);
+    } catch {
+      // ignore initial empty state
     }
   };
 
-  const handleCreateVideo = async () => {
+  useEffect(() => {
+    loadHistory();
+  }, []);
+
+  // Poll active crawl job or render job using real persisted DB state
+  useEffect(() => {
     if (!scan) return;
-    setGenerating(true);
-    setError("");
+    const scanActive = scan.status === "queued" || scan.status === "scanning";
+    const renderActive =
+      renderJob && !["completed", "failed", "cancelled"].includes(renderJob.status);
+    if (!scanActive && !renderActive) return;
+
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await apiFetch<{ scan: WebsiteScanRecord; renderJob: RenderJob | null }>(
+          `/api/websites/jobs/${scan._id}`
+        );
+        setScan(res.scan);
+        if (res.renderJob) setRenderJob(res.renderJob);
+        if (res.scan.status === "completed") {
+          setEditedOverview((prev) =>
+            Object.keys(prev).length ? prev : res.scan.overview || { summary: res.scan.companySummary || "" }
+          );
+          loadHistory();
+        }
+        if (res.scan.status === "failed" && res.scan.errorMessage) {
+          showError(res.scan.errorMessage, {
+            context: "website analysis",
+            onRetry: () => handleRetry(res.scan._id),
+          });
+        }
+      } catch {
+        // transient network hiccup; next tick retries
+      }
+    }, 2000);
+
+    return () => window.clearInterval(timer);
+  }, [scan, renderJob]);
+
+  const handleAnalyzeAndCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubmitting(true);
+    setSavedNotice("");
+    setRenderJob(null);
+    setEditedOverview({});
+    try {
+      const res = await apiFetch<{ scan: WebsiteScanRecord; deduplicated?: boolean }>("/api/websites/jobs", {
+        method: "POST",
+        body: JSON.stringify({
+          url: url.trim(),
+          maxPages,
+          maxDepth,
+          autoCreateVideo: true,
+          autoRender,
+          targetDurationSec,
+          voiceProvider: "edge",
+          voiceId,
+          theme,
+          aspectRatio,
+        }),
+      });
+      setScan(res.scan);
+      if (res.scan.overview) setEditedOverview(res.scan.overview);
+      if (res.deduplicated) {
+        setSavedNotice("An analysis for this website is already running — resumed live status.");
+      }
+    } catch (err) {
+      showError(err, { context: "website analysis" });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCancel = async () => {
+    if (!scan) return;
+    try {
+      const res = await apiFetch<{ scan: WebsiteScanRecord }>(`/api/websites/jobs/${scan._id}/cancel`, {
+        method: "POST",
+      });
+      setScan(res.scan);
+    } catch (err) {
+      showError(err, { context: "cancelling website scan" });
+    }
+  };
+
+  const handleRetry = async (scanId: string) => {
+    try {
+      const res = await apiFetch<{ scan: WebsiteScanRecord }>(`/api/websites/${scanId}/retry`, {
+        method: "POST",
+      });
+      setScan(res.scan);
+      setRenderJob(null);
+    } catch (err) {
+      showError(err, { context: "retrying website analysis" });
+    }
+  };
+
+  const handleSaveOverview = async () => {
+    if (!scan) return;
+    setSavingOverview(true);
+    try {
+      const res = await apiFetch<{ scan: WebsiteScanRecord }>(`/api/websites/${scan._id}/overview`, {
+        method: "PUT",
+        body: JSON.stringify({
+          companyName: scan.companyName,
+          companySummary: editedOverview.summary || scan.companySummary,
+          overview: editedOverview as Record<string, string>,
+        }),
+      });
+      setScan(res.scan);
+      setSavedNotice("Company overview saved.");
+      setTimeout(() => setSavedNotice(""), 3000);
+    } catch (err) {
+      showError(err, { context: "saving company overview" });
+    } finally {
+      setSavingOverview(false);
+    }
+  };
+
+  const handleGenerateFromOverview = async (renderNow = false) => {
+    if (!scan) return;
+    setGeneratingVideo(true);
     try {
       await apiFetch(`/api/websites/${scan._id}/overview`, {
         method: "PUT",
-        body: JSON.stringify({ companyName: scan.companyName, companySummary: editedSummary }),
-      });
-      const { project } = await apiFetch<{ project: { _id: string } }>("/api/projects", {
-        method: "POST",
         body: JSON.stringify({
-          title: `${scan.companyName || scan.domain} — Corporate Overview`,
-          description: editedSummary,
-          projectType: "website",
-          category: "Company introduction",
-          websiteScanId: scan._id,
-          durationTargetSec: 90,
+          companyName: scan.companyName,
+          companySummary: editedOverview.summary || scan.companySummary,
+          overview: editedOverview as Record<string, string>,
         }),
       });
-      await apiFetch("/api/generate/storyboard", {
-        method: "POST",
-        body: JSON.stringify({
-          projectId: project._id,
-          mode: "website",
-          websiteScanId: scan._id,
-          sceneCount: 8,
-          durationTargetSec: 90,
-          additionalContext: editedSummary,
-        }),
-      });
-      navigate(`/editor?projectId=${project._id}`);
+      const res = await apiFetch<{ project: { _id: string }; renderJob?: RenderJob }>(
+        `/api/websites/${scan._id}/generate-video`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            targetDurationSec,
+            voiceProvider: "edge",
+            voiceId,
+            theme,
+            aspectRatio,
+            autoRender: renderNow,
+          }),
+        }
+      );
+      if (renderNow && res.renderJob) {
+        setRenderJob(res.renderJob);
+        setScan((prev) => (prev ? { ...prev, projectId: res.project._id, renderJobId: res.renderJob!._id } : prev));
+      } else {
+        navigate(`/editor?projectId=${res.project._id}`);
+      }
     } catch (err) {
-      setError("");
-      showError(err, { context: "website video generation", onRetry: handleCreateVideo });
+      showError(err, { context: "video generation", onRetry: () => handleGenerateFromOverview(renderNow) });
     } finally {
-      setGenerating(false);
+      setGeneratingVideo(false);
     }
   };
 
+  const activeStage = computeActiveStageIndex(scan, renderJob);
+  const isBusy = scan?.status === "queued" || scan?.status === "scanning";
+  const technologies = Array.isArray(scan?.structuredProfile?.technologies)
+    ? (scan!.structuredProfile!.technologies as string[])
+    : [];
+
   return (
     <div className="space-y-6">
-      <PageHeader
-        title="Website to Video"
-        subtitle="Crawl permitted public pages safely (SSRF-protected & robots.txt compliant) and generate a corporate video."
-      />
+      {/* Hero Header */}
+      <div className="gs-panel p-6 md:p-8 bg-gradient-to-br from-[#8057F5]/15 via-[#14182A] to-[#3A8DFF]/10 border-[#8057F5]/25">
+        <div className="max-w-3xl space-y-2 mb-6">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-xs text-[#C56AFF] font-medium">
+            <Globe className="w-3.5 h-3.5" /> Automated Website-to-Video Engine
+          </div>
+          <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-[#F7F7FC]">
+            Turn any website into a professional video.
+          </h1>
+          <p className="text-sm text-[#969CB3]">
+            Paste a website URL. GenScene researches, understands and transforms its content into a complete video.
+          </p>
+        </div>
 
-      {error && <AlertBox type="error">{error}</AlertBox>}
-
-      <Card>
-        <form onSubmit={handleScan} className="grid md:grid-cols-12 gap-4 items-end">
-          <div className="md:col-span-6">
-            <label className="text-xs text-[#969CB3] block mb-1.5">Public Website URL (HTTP/HTTPS)</label>
+        <form onSubmit={handleAnalyzeAndCreate} className="space-y-4">
+          <div className="flex flex-col md:flex-row gap-3">
             <input
               required
               type="url"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://example.com"
-              className="gs-input w-full"
+              className="gs-input flex-1 text-base py-3 px-4"
             />
-          </div>
-          <div className="md:col-span-2">
-            <label className="text-xs text-[#969CB3] block mb-1.5">Max Pages</label>
-            <input
-              type="number"
-              min={1}
-              max={15}
-              value={maxPages}
-              onChange={(e) => setMaxPages(Number(e.target.value))}
-              className="gs-input w-full"
-            />
-          </div>
-          <div className="md:col-span-2">
-            <label className="text-xs text-[#969CB3] block mb-1.5">Crawl Depth</label>
-            <input
-              type="number"
-              min={0}
-              max={3}
-              value={maxDepth}
-              onChange={(e) => setMaxDepth(Number(e.target.value))}
-              className="gs-input w-full"
-            />
-          </div>
-          <div className="md:col-span-2">
-            <Button type="submit" className="w-full" loading={scanning}>
-              <Globe className="w-4 h-4" /> Scan Site
+            <Button type="submit" size="lg" loading={submitting || Boolean(isBusy)} className="px-6 whitespace-nowrap">
+              <Sparkles className="w-4 h-4" /> Analyze Website &amp; Create Video
             </Button>
           </div>
-        </form>
-        <div className="flex items-center gap-2 text-xs text-[#969CB3] mt-3">
-          <ShieldCheck className="w-4 h-4 text-emerald-400" />
-          Blocks localhost, private IPs, metadata endpoints, and non-HTTP protocols. Revalidates redirects.
-        </div>
-      </Card>
 
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 pt-1">
+            <div>
+              <label className="text-[11px] text-[#969CB3] block mb-1">Max Pages</label>
+              <input type="number" min={1} max={20} value={maxPages} onChange={(e) => setMaxPages(Number(e.target.value))} className="gs-input w-full text-xs py-1.5" />
+            </div>
+            <div>
+              <label className="text-[11px] text-[#969CB3] block mb-1">Crawl Depth</label>
+              <input type="number" min={0} max={3} value={maxDepth} onChange={(e) => setMaxDepth(Number(e.target.value))} className="gs-input w-full text-xs py-1.5" />
+            </div>
+            <div>
+              <label className="text-[11px] text-[#969CB3] block mb-1">Duration (sec)</label>
+              <input type="number" min={30} max={360} value={targetDurationSec} onChange={(e) => setTargetDurationSec(Number(e.target.value))} className="gs-input w-full text-xs py-1.5" />
+            </div>
+            <div>
+              <label className="text-[11px] text-[#969CB3] block mb-1">Aspect Ratio</label>
+              <select value={aspectRatio} onChange={(e) => setAspectRatio(e.target.value as "16:9" | "9:16" | "1:1")} className="gs-input w-full text-xs py-1.5">
+                <option value="16:9">16:9 Landscape</option>
+                <option value="9:16">9:16 Portrait</option>
+                <option value="1:1">1:1 Square</option>
+              </select>
+            </div>
+            <div>
+              <label className="text-[11px] text-[#969CB3] block mb-1">Theme</label>
+              <select value={theme} onChange={(e) => setTheme(e.target.value)} className="gs-input w-full text-xs py-1.5">
+                {SLIDE_THEMES.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="text-[11px] text-[#969CB3] block mb-1">Narrator Voice</label>
+              <select value={voiceId} onChange={(e) => setVoiceId(e.target.value)} className="gs-input w-full text-xs py-1.5">
+                <option value="en-IN-PrabhatNeural">Prabhat (en-IN)</option>
+                <option value="en-IN-NeerjaNeural">Neerja (en-IN)</option>
+                <option value="en-US-AndrewNeural">Andrew (en-US)</option>
+                <option value="en-US-AriaNeural">Aria (en-US)</option>
+                <option value="en-GB-SoniaNeural">Sonia (en-GB)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <label className="inline-flex items-center gap-2 text-xs text-[#969CB3] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoRender}
+                onChange={(e) => setAutoRender(e.target.checked)}
+                className="accent-[#8057F5]"
+              />
+              Automatically start full MP4 rendering after storyboard generation
+            </label>
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-[#969CB3]">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+              SSRF-protected · robots.txt &amp; redirect validated · HTTP/HTTPS only
+            </span>
+          </div>
+        </form>
+      </div>
+
+      {savedNotice && <AlertBox type="success">{savedNotice}</AlertBox>}
+
+      {/* 11-Stage Genuine Workflow Progress */}
       {scan && (
+        <Card className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2.5">
+                <h3 className="text-base font-semibold">{scan.companyName || scan.domain}</h3>
+                <StatusBadge status={renderJob ? renderJob.status : scan.status} />
+                {scan.providerUsed && (
+                  <span className="text-[11px] px-2 py-0.5 rounded bg-white/5 text-[#969CB3] uppercase">
+                    AI: {scan.providerUsed}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-[#969CB3]">
+                {renderJob ? renderJob.stageMessage : scan.stageMessage}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              {isBusy && (
+                <Button variant="danger" size="sm" onClick={handleCancel}>
+                  <StopCircle className="w-3.5 h-3.5" /> Cancel
+                </Button>
+              )}
+              {(scan.status === "failed" || scan.status === "cancelled") && (
+                <Button variant="secondary" size="sm" onClick={() => handleRetry(scan._id)}>
+                  <RefreshCw className="w-3.5 h-3.5" /> Retry
+                </Button>
+              )}
+              {scan.projectId && (
+                <Link to={`/editor?projectId=${scan.projectId}`}>
+                  <Button size="sm"><Film className="w-3.5 h-3.5" /> Open in Video Editor</Button>
+                </Link>
+              )}
+              {renderJob?.status === "completed" && (
+                <Link to="/exports">
+                  <Button size="sm">View &amp; Download MP4</Button>
+                </Link>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-11 gap-1.5">
+            {WORKFLOW_STAGES.map((label, idx) => {
+              const stepNum = idx + 1;
+              const isDone =
+                (renderJob?.status === "completed") ||
+                (scan.status === "completed" && stepNum <= (scan.projectId && !renderJob ? 7 : activeStage - 1)) ||
+                stepNum < activeStage;
+              const isCurrent =
+                !isDone &&
+                stepNum === activeStage &&
+                (isBusy || Boolean(renderJob && !["completed", "failed", "cancelled"].includes(renderJob.status)));
+              const isFailed = scan.status === "failed" && stepNum === activeStage;
+              return (
+                <div
+                  key={label}
+                  className={`p-2 rounded-lg border text-[10px] leading-tight transition-colors ${
+                    isDone
+                      ? "bg-emerald-500/12 border-emerald-500/35 text-emerald-200"
+                      : isCurrent
+                      ? "bg-[#8057F5]/20 border-[#8057F5]/60 text-white"
+                      : isFailed
+                      ? "bg-red-500/15 border-red-500/40 text-red-200"
+                      : "bg-white/5 border-white/5 text-[#969CB3]"
+                  }`}
+                >
+                  <div className="flex items-center gap-1 font-semibold mb-0.5">
+                    {isDone ? (
+                      <CheckCircle2 className="w-3 h-3 shrink-0" />
+                    ) : isCurrent ? (
+                      <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                    ) : isFailed ? (
+                      <XCircle className="w-3 h-3 shrink-0" />
+                    ) : (
+                      <span>{stepNum}.</span>
+                    )}
+                  </div>
+                  <span className="line-clamp-2">{label}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs pt-1">
+            <div className="p-2.5 rounded-xl bg-white/5"><span className="text-[#969CB3] block">Pages Scanned</span><strong className="text-base">{scan.pagesScanned}</strong></div>
+            <div className="p-2.5 rounded-xl bg-white/5"><span className="text-[#969CB3] block">Extracted</span><strong className="text-base text-emerald-400">{scan.pagesExtracted}</strong></div>
+            <div className="p-2.5 rounded-xl bg-white/5"><span className="text-[#969CB3] block">Duplicates Removed</span><strong className="text-base">{scan.duplicateBlocksRemoved ?? 0}</strong></div>
+            <div className="p-2.5 rounded-xl bg-white/5"><span className="text-[#969CB3] block">Tables Found</span><strong className="text-base">{scan.tablesExtracted ?? 0}</strong></div>
+            <div className="p-2.5 rounded-xl bg-white/5"><span className="text-[#969CB3] block">robots.txt</span><strong className="text-xs mt-1 block">{scan.robotsAllowed ? "Allowed" : "Restricted"}</strong></div>
+          </div>
+        </Card>
+      )}
+
+      {/* Editable 10-Section Company Overview + Source Reference Panel */}
+      {scan && scan.status === "completed" && (
         <div className="grid lg:grid-cols-3 gap-5">
           <Card className="lg:col-span-2 space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="text-lg font-semibold">{scan.companyName || scan.domain}</h3>
-                <p className="text-xs text-[#969CB3]">{scan.url} · {scan.robotsNote}</p>
+                <h2 className="text-lg font-semibold">Company Overview</h2>
+                <p className="text-xs text-[#969CB3]">
+                  Review and refine the extracted profile before generating or regenerating your video.
+                </p>
               </div>
-              <Button onClick={handleCreateVideo} loading={generating}>
-                <Sparkles className="w-4 h-4" /> Generate Video
-              </Button>
+              <div className="flex gap-2">
+                <Button variant="secondary" size="sm" onClick={handleSaveOverview} loading={savingOverview}>
+                  Save Overview
+                </Button>
+                <Button size="sm" onClick={() => handleGenerateFromOverview(false)} loading={generatingVideo}>
+                  <Sparkles className="w-3.5 h-3.5" /> Generate Video From Overview
+                </Button>
+              </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-3 text-xs">
-              <div className="p-3 rounded-xl bg-white/5"><div className="text-[#969CB3]">Pages Scanned</div><div className="text-xl font-bold">{scan.pagesScanned}</div></div>
-              <div className="p-3 rounded-xl bg-white/5"><div className="text-[#969CB3]">Extracted</div><div className="text-xl font-bold text-emerald-400">{scan.pagesExtracted}</div></div>
-              <div className="p-3 rounded-xl bg-white/5"><div className="text-[#969CB3]">robots.txt</div><div className="text-sm font-semibold mt-1">{scan.robotsAllowed ? "Allowed" : "Restricted"}</div></div>
-            </div>
-
-            <div>
-              <label className="text-xs text-[#969CB3] block mb-1.5">Editable Company Summary (review before generating)</label>
-              <textarea
-                rows={4}
-                value={editedSummary}
-                onChange={(e) => setEditedSummary(e.target.value)}
-                className="gs-input w-full"
-              />
-            </div>
-
-            {scan.services?.length > 0 && (
-              <div>
-                <h4 className="text-xs font-semibold text-[#969CB3] uppercase mb-2">Identified Services</h4>
-                <div className="flex flex-wrap gap-2">
-                  {scan.services.map((s, i) => (
-                    <span key={i} className="px-2.5 py-1 rounded-lg bg-[#8057F5]/15 border border-[#8057F5]/30 text-xs">{s}</span>
-                  ))}
+            <div className="grid sm:grid-cols-2 gap-3.5">
+              {OVERVIEW_FIELDS.map((field) => (
+                <div key={field.key} className={field.key === "summary" || field.key === "productsAndServices" ? "sm:col-span-2" : ""}>
+                  <label className="text-xs text-[#969CB3] block mb-1">{field.label}</label>
+                  <textarea
+                    rows={field.rows || 2}
+                    value={editedOverview[field.key] ?? scan.overview?.[field.key] ?? ""}
+                    onChange={(e) => setEditedOverview((prev) => ({ ...prev, [field.key]: e.target.value }))}
+                    placeholder="Not published on website"
+                    className="gs-input w-full text-xs"
+                  />
                 </div>
-              </div>
-            )}
+              ))}
+            </div>
 
-            {scan.missingInfoWarnings?.length > 0 && (
+            {((scan.missingInfoWarnings?.length || 0) > 0 || (scan.conflictingInfo?.length || 0) > 0) && (
               <AlertBox type="warning">
-                <div className="font-semibold flex items-center gap-1.5 mb-1"><AlertTriangle className="w-4 h-4" /> Missing / Verification Warnings</div>
+                <div className="font-semibold flex items-center gap-1.5 mb-1">
+                  <AlertTriangle className="w-4 h-4" /> Content Quality &amp; Verification Notes
+                </div>
                 <ul className="list-disc pl-5 space-y-0.5 text-xs">
-                  {scan.missingInfoWarnings.map((w, i) => <li key={i}>{w}</li>)}
+                  {(scan.missingInfoWarnings || []).map((w, i) => <li key={`m-${i}`}>{w}</li>)}
+                  {(scan.conflictingInfo || []).map((c, i) => <li key={`c-${i}`}><strong>Conflict:</strong> {c}</li>)}
                 </ul>
               </AlertBox>
             )}
           </Card>
 
-          <Card className="space-y-3">
-            <h4 className="text-sm font-semibold">Scanned Pages</h4>
-            <div className="space-y-2 max-h-80 overflow-y-auto">
-              {scan.pages.map((p, i) => (
-                <div key={i} className="p-2.5 rounded-xl bg-white/5 text-xs">
-                  <div className="font-medium truncate">{p.title || p.url}</div>
-                  <div className="text-[#969CB3] truncate">{p.url}</div>
-                  <div className="mt-1 flex justify-between text-[11px]">
-                    <span className={p.status === "ok" ? "text-emerald-400" : "text-amber-400"}>{p.status}</span>
-                    <span>{p.wordCount} words</span>
+          <div className="space-y-5">
+            <Card className="space-y-3">
+              <h3 className="text-sm font-semibold">Extracted Highlights</h3>
+              {scan.industry && (
+                <div className="text-xs"><span className="text-[#969CB3]">Industry:</span> <strong>{scan.industry}</strong></div>
+              )}
+              {scan.tagline && (
+                <div className="text-xs"><span className="text-[#969CB3]">Tagline:</span> {scan.tagline}</div>
+              )}
+              {scan.services?.length > 0 && (
+                <div>
+                  <div className="text-[11px] uppercase text-[#969CB3] mb-1.5">Services</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {scan.services.slice(0, 10).map((s, i) => (
+                      <span key={i} className="px-2 py-0.5 rounded-lg bg-[#8057F5]/15 border border-[#8057F5]/30 text-[11px]">{s}</span>
+                    ))}
                   </div>
                 </div>
-              ))}
-            </div>
-          </Card>
+              )}
+              {technologies.length > 0 && (
+                <div>
+                  <div className="text-[11px] uppercase text-[#969CB3] mb-1.5">Technologies</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {technologies.slice(0, 10).map((t, i) => (
+                      <span key={i} className="px-2 py-0.5 rounded-lg bg-[#3A8DFF]/15 border border-[#3A8DFF]/30 text-[11px]">{t}</span>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {(scan.contactInfo?.emails?.length || 0) > 0 && (
+                <div className="text-xs text-[#969CB3]">
+                  Public email: <span className="text-[#F7F7FC]">{scan.contactInfo!.emails.join(", ")}</span>
+                </div>
+              )}
+            </Card>
+
+            <Card className="space-y-3">
+              <h3 className="text-sm font-semibold">Source References ({scan.pages.length})</h3>
+              <div className="space-y-2 max-h-72 overflow-y-auto pr-1">
+                {scan.pages.map((p, i) => (
+                  <div key={i} className="p-2.5 rounded-xl bg-white/5 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="font-medium truncate">{p.title || p.url}</span>
+                      <a href={p.url} target="_blank" rel="noreferrer" className="text-[#3A8DFF] shrink-0">
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    </div>
+                    <div className="text-[#969CB3] truncate text-[11px]">{p.url}</div>
+                    <div className="flex justify-between text-[11px] mt-1">
+                      <span className={p.status === "ok" ? "text-emerald-400" : "text-amber-400"}>{p.status}</span>
+                      <span>{p.wordCount} words</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          </div>
         </div>
       )}
 
-      {history.length > 0 && !scan && (
-        <Card>
-          <h3 className="text-sm font-semibold mb-3">Previous Scans</h3>
-          <div className="grid md:grid-cols-2 gap-3">
+      {/* Analysis History */}
+      {history.length > 0 && (
+        <Card className="space-y-3">
+          <h3 className="text-sm font-semibold">Recent Website Analyses</h3>
+          <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">
             {history.slice(0, 6).map((h) => (
               <button
                 key={h._id}
-                onClick={() => { setScan(h); setEditedSummary(h.companySummary || ""); }}
-                className="text-left p-3 rounded-xl bg-white/5 hover:bg-white/10 transition-colors"
+                onClick={() => {
+                  setScan(h);
+                  setEditedOverview(h.overview || { summary: h.companySummary || "" });
+                  setRenderJob(null);
+                }}
+                className="text-left p-3.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/5 transition-colors"
               >
-                <div className="text-sm font-medium">{h.companyName || h.domain}</div>
-                <div className="text-xs text-[#969CB3] truncate">{h.url} · {h.pagesExtracted}/{h.pagesScanned} extracted</div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-sm font-medium truncate">{h.companyName || h.domain}</span>
+                  <StatusBadge status={h.status} />
+                </div>
+                <div className="text-xs text-[#969CB3] truncate mt-1">{h.url}</div>
+                <div className="text-[11px] text-[#969CB3] mt-1">
+                  {h.pagesExtracted}/{h.pagesScanned} pages extracted {h.industry ? `· ${h.industry}` : ""}
+                </div>
               </button>
             ))}
           </div>

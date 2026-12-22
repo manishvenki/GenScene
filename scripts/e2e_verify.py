@@ -16,8 +16,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-API = "http://127.0.0.1:4000"
-AI = "http://127.0.0.1:8000"
+API = os.getenv("GENSCENE_API_URL", "http://127.0.0.1:5055")
+AI = os.getenv("GENSCENE_AI_URL", "http://127.0.0.1:8055")
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -96,7 +96,7 @@ def main():
 
     # 3. SSRF protection test on website crawler
     code, ssrf_res = req("POST", f"{API}/api/websites/scan", {
-        "url": "http://127.0.0.1:8000/health",
+        "url": "http://127.0.0.1:8055/health",
         "maxPages": 1,
         "maxDepth": 0,
     }, token=token)

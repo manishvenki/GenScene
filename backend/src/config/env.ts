@@ -8,9 +8,12 @@ dotenv.config();
 
 const EnvSchema = z.object({
   NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
-  API_PORT: z.coerce.number().int().positive().default(4000),
-  FRONTEND_URL: z.string().default("http://localhost:5173"),
-  AI_SERVICE_URL: z.string().url().default("http://localhost:8000"),
+  BACKEND_PORT: z.coerce.number().int().positive().optional(),
+  API_PORT: z.coerce.number().int().positive().default(5055),
+  FRONTEND_PORT: z.coerce.number().int().positive().default(5175),
+  FRONTEND_URL: z.string().default("http://localhost:5175"),
+  AI_SERVICE_PORT: z.coerce.number().int().positive().default(8055),
+  AI_SERVICE_URL: z.string().url().default("http://localhost:8055"),
   JWT_SECRET: z.string().min(16, "JWT_SECRET must be at least 16 characters"),
   JWT_EXPIRES_IN: z.string().default("7d"),
   MONGODB_URI: z.string().min(1, "MONGODB_URI is required"),
@@ -42,6 +45,7 @@ if (!parsed.success) {
 
 export const env = {
   ...parsed.data,
+  API_PORT: parsed.data.BACKEND_PORT ?? parsed.data.API_PORT,
   ROOT_DIR,
   STORAGE_ROOT: path.isAbsolute(parsed.data.STORAGE_PATH)
     ? parsed.data.STORAGE_PATH

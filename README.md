@@ -130,11 +130,11 @@ An AI-powered video creation and editing platform that transforms websites, docu
 
 ```mermaid
 flowchart LR
-    U[Browser Client] --> V["Frontend (React + Vite)<br/>Hosted on Vercel / Local :5173"]
-    V -->|"REST API + JWT<br/>(VITE_API_URL)"| B["Backend API & Worker<br/>(Express + TS + Remotion + FFmpeg) :4000"]
+    U[Browser Client] --> V["Frontend (React + Vite)<br/>Hosted on Vercel / Local :5175"]
+    V -->|"REST API + JWT<br/>(VITE_API_URL)"| B["Backend API & Worker<br/>(Express + TS + Remotion + FFmpeg) :5055"]
     B --> M[("MongoDB / Atlas<br/>14 Collections")]
     B --> S[("Persistent Storage<br/>uploads, audio, subtitles, exports")]
-    B -->|"HTTP"| A["Python AI Service<br/>(FastAPI) :8000"]
+    B -->|"HTTP"| A["Python AI Service<br/>(FastAPI) :8055"]
     A --> G["Google Gemini API"]
     A --> Q["Groq API + Whisper"]
     A --> T["TTS Providers<br/>(Edge / Piper / Google / ElevenLabs)"]
@@ -228,9 +228,11 @@ Copy `.env.example` to `.env` (never commit `.env`!). Per-service templates are 
 | :--- | :--- | :---: | :--- |
 | `MONGODB_URI` | Backend | Yes | MongoDB Atlas or local MongoDB connection URI |
 | `JWT_SECRET` | Backend | Yes | Cryptographically random secret (min 16 chars; 32+ recommended) |
-| `API_PORT` | Backend | Yes | Express API port (default `4000`) |
-| `FRONTEND_URL` | Backend | Yes | Allowed CORS origin(s), comma-separated |
-| `AI_SERVICE_URL` | Backend | Yes | FastAPI service base URL (default `http://localhost:8000`) |
+| `BACKEND_PORT` / `API_PORT` | Backend | Yes | Express API port (default `5055`) |
+| `FRONTEND_PORT` | Frontend | Yes | Vite dev server port (default `5175`) |
+| `AI_SERVICE_PORT` | AI | Yes | FastAPI service port (default `8055`) |
+| `FRONTEND_URL` | Backend | Yes | Allowed CORS origin(s), comma-separated (default `http://localhost:5175`) |
+| `AI_SERVICE_URL` | Backend | Yes | FastAPI service base URL (default `http://localhost:8055`) |
 | `STORAGE_PATH` | Backend / AI | Yes | Local persistent storage root (default `./storage`) |
 | `GEMINI_API_KEY` | Backend / AI | Yes* | Google Gemini API key for scripts, storyboards, and summaries |
 | `GEMINI_MODEL` | Backend / AI | No | Default: `gemini-3.5-flash-lite` |
@@ -299,10 +301,10 @@ Copy `.env.example` to `.env` (never commit `.env`!). Per-service templates are 
 
 **Cross-Platform npm Scripts:**
 ```bash
-npm run dev          # Starts API (:4000), AI Service (:8000), and Frontend (:5173)
-npm run dev:frontend # Vite dev server on http://localhost:5173
-npm run dev:backend  # Express API on http://localhost:4000
-npm run dev:ai       # FastAPI AI service on http://localhost:8000
+npm run dev          # Starts API (:5055), AI Service (:8055), and Frontend (:5175)
+npm run dev:frontend # Vite dev server on http://localhost:5175
+npm run dev:backend  # Express API on http://localhost:5055
+npm run dev:ai       # FastAPI AI service on http://localhost:8055
 ```
 
 **Docker Compose (includes local MongoDB 7):**

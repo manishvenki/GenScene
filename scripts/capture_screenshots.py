@@ -12,7 +12,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "docs" / "screenshots"
-BASE_URL = os.getenv("GENSCENE_WEB_URL", "http://127.0.0.1:5173")
+BASE_URL = os.getenv("GENSCENE_WEB_URL", "http://127.0.0.1:5175")
 
 EMAIL = os.getenv("GENSCENE_SCREENSHOT_EMAIL", "e2e-tester@genscene.local")
 PASSWORD = os.getenv("GENSCENE_SCREENSHOT_PASSWORD", "GenSceneTest!2026")

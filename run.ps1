@@ -1,11 +1,12 @@
 <#
 .SYNOPSIS
     GenScene one-click local launcher (Windows PowerShell).
-    Starts FastAPI AI Service (:8000), Express Backend (:4000), and Vite Frontend (:5173).
+    Reads FRONTEND_PORT / BACKEND_PORT / AI_SERVICE_PORT from .env (defaults: 5175 / 5055 / 8055).
 #>
 param(
     [switch]$Rebuild,
-    [switch]$NoBrowser
+    [switch]$NoBrowser,
+    [switch]$KeepOccupied
 )
 
 $ErrorActionPreference = "Stop"
@@ -30,21 +31,38 @@ foreach ($cmd in @("node", "npm", "python", "ffmpeg", "ffprobe")) {
 }
 Write-Host "[OK] Prerequisites found (node, npm, python, ffmpeg, ffprobe)." -ForegroundColor Green
 
-# 3. Verify .env exists
+# 3. Verify .env exists & read configured ports
 if (-not (Test-Path "$Root\.env")) {
     Write-Host "[ERROR] .env file not found. Copy .env.example to .env and configure your keys." -ForegroundColor Red
     exit 1
 }
+
+$EnvMap = @{}
+Get-Content "$Root\.env" | ForEach-Object {
+    if ($_ -match '^\s*([A-Z0-9_]+)\s*=\s*(.*)\s*$') {
+        $EnvMap[$Matches[1]] = $Matches[2].Trim()
+    }
+}
+
+$FrontendPort = if ($EnvMap["FRONTEND_PORT"]) { [int]$EnvMap["FRONTEND_PORT"] } else { 5175 }
+$BackendPort  = if ($EnvMap["BACKEND_PORT"])  { [int]$EnvMap["BACKEND_PORT"] }  elseif ($EnvMap["API_PORT"]) { [int]$EnvMap["API_PORT"] } else { 5055 }
+$AiPort       = if ($EnvMap["AI_SERVICE_PORT"]) { [int]$EnvMap["AI_SERVICE_PORT"] } else { 8055 }
+
+Write-Host "[INFO] Configured ports -> Frontend: $FrontendPort | Backend: $BackendPort | AI Service: $AiPort" -ForegroundColor Cyan
 
 # 4. Ensure storage folders exist
 foreach ($sub in @("uploads", "assets", "audio", "subtitles", "projects", "renders", "exports")) {
     New-Item -ItemType Directory -Force -Path "$Root\storage\$sub" | Out-Null
 }
 
-# 5. Free ports 8000, 4000, 5173 if stale processes are holding them
-foreach ($port in @(8000, 4000, 5173)) {
+# 5. Check port availability (stop stale listeners or report clearly if -KeepOccupied)
+foreach ($port in @($AiPort, $BackendPort, $FrontendPort)) {
     $conns = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
     foreach ($c in $conns) {
+        if ($KeepOccupied) {
+            Write-Host "[ERROR] Port $port is already in use by PID $($c.OwningProcess). Update .env or omit -KeepOccupied." -ForegroundColor Red
+            exit 1
+        }
         try {
             $proc = Get-Process -Id $c.OwningProcess -ErrorAction SilentlyContinue
             if ($proc) {
@@ -62,17 +80,17 @@ if ($Rebuild -or -not (Test-Path "$Root\backend\dist\index.js")) {
     if ($LASTEXITCODE -ne 0) { exit 1 }
 }
 
-# 7. Launch all 3 services in dedicated labeled windows (with refreshed PATH)
-Write-Host "[INFO] Starting FastAPI AI Service on http://127.0.0.1:8000 ..." -ForegroundColor Cyan
-$aiCmd = "`$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'); Set-Location '$Root'; python -m uvicorn main:app --app-dir ai-service --host 127.0.0.1 --port 8000 --reload"
+# 7. Launch all 3 services in dedicated labeled windows
+Write-Host "[INFO] Starting FastAPI AI Service on http://127.0.0.1:$AiPort ..." -ForegroundColor Cyan
+$aiCmd = "`$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'); Set-Location '$Root'; python -m uvicorn main:app --app-dir ai-service --host 127.0.0.1 --port $AiPort --reload"
 Start-Process powershell -ArgumentList "-NoExit", "-Command", $aiCmd -WindowStyle Normal
 
-Write-Host "[INFO] Starting Express Backend API on http://localhost:4000 ..." -ForegroundColor Cyan
+Write-Host "[INFO] Starting Express Backend API on http://localhost:$BackendPort ..." -ForegroundColor Cyan
 $apiCmd = "`$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'); Set-Location '$Root\backend'; npm run dev"
 Start-Process powershell -ArgumentList "-NoExit", "-Command", $apiCmd -WindowStyle Normal
 
-Write-Host "[INFO] Starting Vite Frontend on http://localhost:5173 ..." -ForegroundColor Cyan
-$webCmd = "`$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'); Set-Location '$Root\frontend'; npm run dev"
+Write-Host "[INFO] Starting Vite Frontend on http://localhost:$FrontendPort ..." -ForegroundColor Cyan
+$webCmd = "`$env:Path = [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User'); Set-Location '$Root\frontend'; npm run dev -- --port $FrontendPort"
 Start-Process powershell -ArgumentList "-NoExit", "-Command", $webCmd -WindowStyle Normal
 
 # 8. Wait for services to respond
@@ -81,8 +99,8 @@ $ready = $false
 for ($i = 0; $i -lt 30; $i++) {
     Start-Sleep -Seconds 1
     try {
-        $aiOk = (Invoke-RestMethod -Uri "http://127.0.0.1:8000/health" -TimeoutSec 2).status -eq "ok"
-        $apiOk = (Invoke-RestMethod -Uri "http://127.0.0.1:4000/api/health" -TimeoutSec 2).status -eq "ok"
+        $aiOk = (Invoke-RestMethod -Uri "http://127.0.0.1:$AiPort/health" -TimeoutSec 2).status -eq "ok"
+        $apiOk = (Invoke-RestMethod -Uri "http://127.0.0.1:$BackendPort/api/health" -TimeoutSec 2).status -eq "ok"
         if ($aiOk -and $apiOk) {
             $ready = $true
             break
@@ -97,12 +115,12 @@ if ($ready) {
 }
 
 Write-Host ""
-Write-Host "  Frontend : http://localhost:5173" -ForegroundColor White
-Write-Host "  API      : http://localhost:4000/api/health" -ForegroundColor White
-Write-Host "  AI Docs  : http://127.0.0.1:8000/docs" -ForegroundColor White
+Write-Host "  Frontend : http://localhost:$FrontendPort" -ForegroundColor White
+Write-Host "  API      : http://localhost:$BackendPort/api/health" -ForegroundColor White
+Write-Host "  AI Docs  : http://127.0.0.1:$AiPort/docs" -ForegroundColor White
 Write-Host ""
 
 if (-not $NoBrowser) {
     Start-Sleep -Seconds 2
-    Start-Process "http://localhost:5173"
+    Start-Process "http://localhost:$FrontendPort"
 }

@@ -19,7 +19,7 @@ test("SSRF guard blocks private/loopback IPs and localhost", async () => {
   assert.equal(isPrivateIp("::1"), true);
   assert.equal(isPrivateIp("8.8.8.8"), false);
 
-  await assert.rejects(() => validatePublicUrl("http://localhost:8000/health"));
+  await assert.rejects(() => validatePublicUrl("http://localhost:8055/health"));
   await assert.rejects(() => validatePublicUrl("http://127.0.0.1/admin"));
   await assert.rejects(() => validatePublicUrl("http://169.254.169.254/latest/meta-data"));
   await assert.rejects(() => validatePublicUrl("file:///etc/passwd"));
